@@ -32,25 +32,29 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `governor script contains headless viewport spoof and webgl context shield`() {
+  fun `governor script contains websocket watchdog full ipc freeze and native keep alive pump`() {
     val script = BrowserGovernorScript.buildDocumentStartScript(
       slotIndex = 3,
-      tickIntervalMs = 5_000L,
-      resolutionScale = 0.65f,
+      tickIntervalMs = 30_000L,
+      resolutionScale = 0.50f,
       skipDraw = true,
+      fullIpcFreeze = true,
       isBackground = true,
-      headlessDetached = true,
-      coalesceTimers = true,
+      headlessDetached = false,
+      coalesceTimers = false,
+      silentAudioAnchor = true,
       muted = true,
       spoofVisibility = true,
       fallbackViewportWidth = 412,
       fallbackViewportHeight = 892
     )
     assertTrue(script.contains("slotId: 3"))
-    assertTrue(script.contains("tickIntervalMs: 5000"))
-    assertTrue(script.contains("webglcontextlost"))
-    assertTrue(script.contains("ResizeObserver"))
-    assertTrue(script.contains("innerWidth"))
+    assertTrue(script.contains("tickIntervalMs: 30000"))
+    assertTrue(script.contains("window.WebSocket"))
+    assertTrue(script.contains("uniformMatrix4fv"))
+    assertTrue(script.contains("__sdNativeKeepAlivePump"))
+    assertTrue(script.contains("ensureSilentAudioAnchor"))
+    assertEquals("0 FPS (30s)", formatTickRate(30_000L))
     assertEquals("0.2 FPS", formatTickRate(5_000L))
     assertEquals("0.1 FPS", formatTickRate(10_000L))
   }

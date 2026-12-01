@@ -1,12 +1,16 @@
 package com.example
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Rational
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -48,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -61,6 +66,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppTab
 import com.example.ui.components.ClearCookiesConfirmDialog
+import com.example.ui.components.PipMiniDeck
 import com.example.ui.components.SlotConfigDialog
 import com.example.ui.components.StealthOledOverlay
 import com.example.ui.screens.DeckScreen
@@ -72,6 +78,7 @@ import com.example.viewmodel.SessionDeckViewModel
 class MainActivity : ComponentActivity() {
 
     private val viewModel: SessionDeckViewModel by viewModels()
+    private val isInPipModeState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,9 +118,18 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
+            // Sync Android 12+ auto-enter PiP params whenever toggle or online session count changes
+            LaunchedEffect(uiState.performance.autoEnterPipOnMinimize, uiState.onlineCount) {
+                updatePipParams(
+                    autoEnter = uiState.performance.autoEnterPipOnMinimize && uiState.onlineCount > 0
+                )
+            }
+
             SessionDeckTheme(darkTheme = uiState.performance.useDarkTheme) {
                 SessionDeckRoot(
                     viewModel = viewModel,
+                    isInPipMode = isInPipModeState.value,
+                    onEnterPipMode = ::enterPipMode,
                     onOpenBatterySettings = ::openSystemBatterySettings
                 )
             }
@@ -124,6 +140,59 @@ class MainActivity : ComponentActivity() {
         // Persist cookies without pausing WebView timers so background sessions stay online
         viewModel.flushCookies()
         super.onPause()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val state = viewModel.uiState.value
+        // On Android 8–11, enter PiP from onUserLeaveHint; Android 12+ handles it smoothly via setAutoEnterEnabled
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
+            state.performance.autoEnterPipOnMinimize &&
+            state.onlineCount > 0 &&
+            !isInPictureInPictureMode
+        ) {
+            enterPipMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState.value = isInPictureInPictureMode
+        viewModel.setPipMode(isInPictureInPictureMode)
+    }
+
+    private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams(autoEnter: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        runCatching {
+            buildPipParams(autoEnter)?.let { setPictureInPictureParams(it) }
+        }
+    }
+
+    private fun enterPipMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        runCatching {
+            val state = viewModel.uiState.value
+            val params = buildPipParams(
+                autoEnter = state.performance.autoEnterPipOnMinimize && state.onlineCount > 0
+            ) ?: return
+            enterPictureInPictureMode(params)
+        }
     }
 
     private fun openSystemBatterySettings() {
@@ -143,6 +212,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SessionDeckRoot(
     viewModel: SessionDeckViewModel,
+    isInPipMode: Boolean,
+    onEnterPipMode: () -> Unit,
     onOpenBatterySettings: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -195,7 +266,7 @@ private fun SessionDeckRoot(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
-                    if (!useNavigationRail && !uiState.isStealthMode) {
+                    if (!useNavigationRail && !uiState.isStealthMode && !isInPipMode) {
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface
                         ) {
@@ -266,7 +337,7 @@ private fun SessionDeckRoot(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    if (useNavigationRail && !uiState.isStealthMode) {
+                    if (useNavigationRail && !uiState.isStealthMode && !isInPipMode) {
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.fillMaxHeight()
@@ -336,75 +407,83 @@ private fun SessionDeckRoot(
                         }
 
                         AndroidView(
-                            factory = { viewModel.sessionPool.hostContainer },
+                            factory = {
+                                val host = viewModel.sessionPool.hostContainer
+                                (host.parent as? ViewGroup)?.removeView(host)
+                                host
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(top = viewerTopPadding)
                                 .testTag("webview_host_container")
                         )
 
-                        when (uiState.currentTab) {
-                            AppTab.DECK -> {
-                                DeckScreen(
-                                    uiState = uiState,
-                                    onStartAll = {
-                                        requestNotificationPermissionIfNeeded()
-                                        viewModel.startAllSlots()
-                                    },
-                                    onStopAll = viewModel::stopAllSlots,
-                                    onCyclePowerPreset = viewModel::cycleQuickPowerPreset,
-                                    onEnterStealthMode = { viewModel.toggleStealthMode(true) },
-                                    onStartSlot = { slotIndex ->
-                                        requestNotificationPermissionIfNeeded()
-                                        viewModel.startSlot(slotIndex)
-                                    },
-                                    onStopSlot = viewModel::stopSlot,
-                                    onOpenSlot = { slotIndex ->
-                                        viewModel.selectViewerSlot(slotIndex, openViewer = true)
-                                    },
-                                    onReloadSlot = viewModel::reloadSlot,
-                                    onConfigureSlot = viewModel::openSlotConfigDialog
-                                )
-                            }
+                        if (!isInPipMode) {
+                            when (uiState.currentTab) {
+                                AppTab.DECK -> {
+                                    DeckScreen(
+                                        uiState = uiState,
+                                        onStartAll = {
+                                            requestNotificationPermissionIfNeeded()
+                                            viewModel.startAllSlots()
+                                        },
+                                        onStopAll = viewModel::stopAllSlots,
+                                        onCyclePowerPreset = viewModel::cycleQuickPowerPreset,
+                                        onEnterStealthMode = { viewModel.toggleStealthMode(true) },
+                                        onEnterPipMode = onEnterPipMode,
+                                        onStartSlot = { slotIndex ->
+                                            requestNotificationPermissionIfNeeded()
+                                            viewModel.startSlot(slotIndex)
+                                        },
+                                        onStopSlot = viewModel::stopSlot,
+                                        onOpenSlot = { slotIndex ->
+                                            viewModel.selectViewerSlot(slotIndex, openViewer = true)
+                                        },
+                                        onReloadSlot = viewModel::reloadSlot,
+                                        onConfigureSlot = viewModel::openSlotConfigDialog
+                                    )
+                                }
 
-                            AppTab.VIEWER -> {
-                                ViewerOverlayChrome(
-                                    uiState = uiState,
-                                    onHeaderHeightMeasured = { viewerHeaderHeightPx = it },
-                                    onSelectSlot = { slotIndex ->
-                                        viewModel.selectViewerSlot(slotIndex, openViewer = true)
-                                    },
-                                    onStartSlot = { slotIndex ->
-                                        requestNotificationPermissionIfNeeded()
-                                        viewModel.startSlot(slotIndex)
-                                    },
-                                    onStopSlot = viewModel::stopSlot,
-                                    onReloadSlot = viewModel::reloadSlot,
-                                    onToggleMute = viewModel::toggleSlotMute,
-                                    onToggleDesktopUa = viewModel::toggleSlotDesktopUa,
-                                    onToggleBoostViewed = {
-                                        viewModel.updatePerformance {
-                                            it.copy(boostViewedTab = !it.boostViewedTab)
-                                        }
-                                    },
-                                    onConfigureSlot = viewModel::openSlotConfigDialog
-                                )
-                            }
+                                AppTab.VIEWER -> {
+                                    ViewerOverlayChrome(
+                                        uiState = uiState,
+                                        onHeaderHeightMeasured = { viewerHeaderHeightPx = it },
+                                        onSelectSlot = { slotIndex ->
+                                            viewModel.selectViewerSlot(slotIndex, openViewer = true)
+                                        },
+                                        onStartSlot = { slotIndex ->
+                                            requestNotificationPermissionIfNeeded()
+                                            viewModel.startSlot(slotIndex)
+                                        },
+                                        onStopSlot = viewModel::stopSlot,
+                                        onReloadSlot = viewModel::reloadSlot,
+                                        onToggleMute = viewModel::toggleSlotMute,
+                                        onToggleDesktopUa = viewModel::toggleSlotDesktopUa,
+                                        onToggleBoostViewed = {
+                                            viewModel.updatePerformance {
+                                                it.copy(boostViewedTab = !it.boostViewedTab)
+                                            }
+                                        },
+                                        onConfigureSlot = viewModel::openSlotConfigDialog
+                                    )
+                                }
 
-                            AppTab.POWER -> {
-                                PowerScreen(
-                                    uiState = uiState,
-                                    onSelectPreset = viewModel::selectPowerPreset,
-                                    onUpdatePerformance = viewModel::updatePerformance,
-                                    onToggleForegroundService = { enabled ->
-                                        if (enabled) requestNotificationPermissionIfNeeded()
-                                        viewModel.updatePerformance {
-                                            it.copy(foregroundGuardEnabled = enabled)
-                                        }
-                                    },
-                                    onEnterStealthMode = { viewModel.toggleStealthMode(true) },
-                                    onOpenBatterySettings = onOpenBatterySettings
-                                )
+                                AppTab.POWER -> {
+                                    PowerScreen(
+                                        uiState = uiState,
+                                        onSelectPreset = viewModel::selectPowerPreset,
+                                        onUpdatePerformance = viewModel::updatePerformance,
+                                        onToggleForegroundService = { enabled ->
+                                            if (enabled) requestNotificationPermissionIfNeeded()
+                                            viewModel.updatePerformance {
+                                                it.copy(foregroundGuardEnabled = enabled)
+                                            }
+                                        },
+                                        onEnterStealthMode = { viewModel.toggleStealthMode(true) },
+                                        onEnterPipMode = onEnterPipMode,
+                                        onOpenBatterySettings = onOpenBatterySettings
+                                    )
+                                }
                             }
                         }
                     }
@@ -412,8 +491,13 @@ private fun SessionDeckRoot(
             }
         }
 
+        // Compact dark OLED PiP Mini-Deck overlay (keeps hostContainer attached & resumed underneath!)
+        if (isInPipMode) {
+            PipMiniDeck(uiState = uiState)
+        }
+
         // Full-screen OLED Black Stealth Power Saver Overlay
-        if (uiState.isStealthMode) {
+        if (uiState.isStealthMode && !isInPipMode) {
             StealthOledOverlay(
                 uiState = uiState,
                 onExitStealth = { viewModel.toggleStealthMode(false) }

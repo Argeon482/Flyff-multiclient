@@ -18,6 +18,7 @@
     <string name="action_launch_all">Start All</string>
     <string name="action_stop_all">Stop All</string>
     <string name="action_stealth_mode">OLED Saver</string>
+    <string name="action_enter_pip">Enter PiP Mini-Window</string>
     <string name="action_start_slot">Start</string>
     <string name="action_stop_slot">Stop</string>
     <string name="action_reload_slot">Reload</string>
@@ -53,30 +54,38 @@
     <string name="power_tick_rate_label">Staggered Background Tick Rate</string>
     <string name="power_tick_rate_desc">Spreads all 6 slots across the interval so CPU cores stay cool instead of spiking together.</string>
     <string name="power_resolution_scale_label">WebGL Resolution Scale</string>
-    <string name="power_headless_detach_title">Headless Detach Background Views</string>
-    <string name="power_headless_detach_desc">Removes hidden WebViews completely from Android rendering (0 GPU surfaces) while spoofing viewport &amp; WebGL. Turn off to use attached full-size zero-render fallback.</string>
-    <string name="power_skip_bg_draw_title">Full WebGL Freeze &amp; No-MSAA</string>
+    <string name="power_full_ipc_freeze_title">Full WebGL State/IPC Freeze</string>
+    <string name="power_full_ipc_freeze_desc">No-ops ~55 background WebGL uniform, vertex, blend, and buffer IPC calls to slash CPU heat while replaying clean GL state on wake.</string>
+    <string name="power_headless_detach_title">Experimental: Headless Detach Views</string>
+    <string name="power_headless_detach_desc">Off by default. Removes hidden WebViews from Android rendering, but Chromium freezes detached WebViews after ~45s on most devices.</string>
+    <string name="power_skip_bg_draw_title">WebGL Draw Freeze &amp; No-MSAA</string>
     <string name="power_skip_bg_draw_desc">Forces low-power/no-MSAA WebGL and skips draw, clear, blit, and mipmap calls on hidden tabs while WebSockets stay online.</string>
-    <string name="power_coalesce_timers_title">Throttle Background JS Timers &amp; CSS</string>
-    <string name="power_coalesce_timers_desc">Slows rapid sub-250ms background UI loops and freezes CSS animations while keeping network heartbeats untouched.</string>
+    <string name="power_coalesce_timers_title">Clamp Rapid &lt;50ms Background Loops</string>
+    <string name="power_coalesce_timers_desc">Slows only sub-50ms spin loops to 250ms and freezes CSS animations without touching network timers.</string>
     <string name="power_block_audio_title">Block Heavy Game Audio Downloads</string>
     <string name="power_block_audio_desc">Short-circuits .mp3/.ogg/.wav game audio files before download or decode (applies on next load or reload).</string>
     <string name="power_boost_active_title">Full Speed on Active Viewed Tab</string>
-    <string name="power_boost_active_desc">Always renders the currently viewed slot at normal native scale and 60 FPS for easy sign-in while background slots stay detached.</string>
+    <string name="power_boost_active_desc">Always renders the currently viewed slot at normal native scale and 60 FPS for easy sign-in while background slots stay frozen.</string>
     <string name="power_mute_all_title">Mute All Game Audio</string>
-    <string name="power_mute_all_desc">Disables Chromium audio pipelines across all 6 slots to reduce CPU wakeups and heat.</string>
+    <string name="power_mute_all_desc">Mutes Chromium audio output across all 6 slots to prevent speaker sound and unnecessary audio decoding.</string>
     <string name="power_visibility_spoof_title">Anti-Idle Visibility Guard</string>
     <string name="power_visibility_spoof_desc">Spoofs document visibility and focus so tabs never sleep or disconnect when switched.</string>
     <string name="power_thermal_guard_title">Auto 3-Stage Thermal Guard</string>
-    <string name="power_thermal_guard_desc">Escalates from Deep Freeze (0.2 FPS) to Arctic Pulse (0.1 FPS) automatically when battery temperature reaches your ceiling.</string>
+    <string name="power_thermal_guard_desc">Escalates from Deep Freeze (5s) to Deep Hibernation (30s) automatically when battery temperature reaches your ceiling.</string>
     <string name="power_thermal_ceiling_label">Target Temperature Ceiling</string>
     <string name="power_thermal_shed_title">Stage 3: Auto-Pause Hot Slots</string>
     <string name="power_thermal_shed_desc">Opt-in safety: temporarily pauses Slots 6→5 if temperature exceeds ceiling + 3.5°C, then resumes automatically once cooled.</string>
     <string name="power_keep_screen_awake_title">Keep Screen Awake While Open</string>
     <string name="power_keep_screen_awake_desc">Prevents screen sleep while using Session Deck or OLED Saver mode.</string>
-    <string name="power_fg_service_title">Foreground Keep-Alive Service</string>
-    <string name="power_fg_service_desc">Holds a partial CPU WakeLock and ongoing notification so Android does not suspend sessions when minimized.</string>
-    <string name="power_battery_tip">For overnight AFK sessions, set Session Deck to Unrestricted in Android Battery Settings so your phone OS does not freeze background processes.</string>
+    <string name="power_fg_service_title">Foreground Keep-Alive + 5s Native Pump</string>
+    <string name="power_fg_service_desc">Holds CPU WakeLock + Wi-Fi Lock and pumps Chromium every 5s from native code so sockets survive while minimized.</string>
+    <string name="power_auto_pip_title">Auto-Enter PiP When Minimizing</string>
+    <string name="power_auto_pip_desc">Shrinks into a tiny dark Picture-in-Picture status tile when you press Home, keeping the app officially resumed so Chromium never suspends WebSockets.</string>
+    <string name="power_ws_watchdog_title">WebSocket Auto-Reconnect Watchdog</string>
+    <string name="power_ws_watchdog_desc">Monitors each slot\'s live game WebSocket and automatically reloads any slot whose socket stays dropped for 12 seconds.</string>
+    <string name="power_silent_audio_anchor_title">Silent WebAudio Anti-Freeze Anchor</string>
+    <string name="power_silent_audio_anchor_desc">Runs a muted zero-volume WebAudio pipeline + Web Lock so Chromium refuses to suspend background tabs.</string>
+    <string name="power_battery_tip">For overnight or minimized AFK sessions, enable Auto-Enter PiP and set Session Deck to Unrestricted in Android Battery Settings.</string>
 
     <!-- Viewer -->
     <string name="viewer_empty_title">Slot %1$d is Stopped</string>
@@ -93,6 +102,7 @@
 
     <!-- Content Descriptions -->
     <string name="cd_stealth_mode">Enter OLED power saver overlay</string>
+    <string name="cd_pip_mode">Enter Picture-in-Picture mini status deck</string>
     <string name="cd_slot_status">Slot connection status indicator</string>
     <string name="cd_reload">Reload current slot</string>
     <string name="cd_settings">Configure slot</string>

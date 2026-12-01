@@ -21,72 +21,91 @@ enum class PowerPreset(
     val tickIntervalMs: Long,
     val resolutionScale: Float,
     val skipBackgroundDraw: Boolean,
+    val fullWebGlIpcFreeze: Boolean,
     val headlessDetachBackground: Boolean,
     val coalesceTimers: Boolean,
     val boostViewedTabDefault: Boolean,
     val description: String
 ) {
-    ARCTIC_PULSE(
-        displayName = "Arctic Pulse",
-        shortBadge = "0.1 FPS (10s) • Detached",
-        tickIntervalMs = 10_000L,
+    HIBERNATE(
+        displayName = "Deep Hibernation",
+        shortBadge = "0 FPS (30s) • Zero-IPC",
+        tickIntervalMs = 30_000L,
         resolutionScale = 0.50f,
         skipBackgroundDraw = true,
-        headlessDetachBackground = true,
-        coalesceTimers = true,
-        boostViewedTabDefault = true,
-        description = "Maximum cooling. Detaches hidden views completely, 1 staggered tick per 10s, full GPU & CSS freeze."
-    ),
-    DEEP_FREEZE(
-        displayName = "Deep Freeze",
-        shortBadge = "0.2 FPS (5s) • Detached",
-        tickIntervalMs = 5_000L,
-        resolutionScale = 0.65f,
-        skipBackgroundDraw = true,
-        headlessDetachBackground = true,
-        coalesceTimers = true,
-        boostViewedTabDefault = true,
-        description = "Recommended for 6 AFK accounts. Detaches hidden views (0 GPU surfaces), 1 tick per 5s, normal login when viewed."
-    ),
-    ULTRA_ECO(
-        displayName = "Ultra Eco",
-        shortBadge = "0.5 FPS (2s) • Detached",
-        tickIntervalMs = 2_000L,
-        resolutionScale = 0.70f,
-        skipBackgroundDraw = true,
-        headlessDetachBackground = true,
-        coalesceTimers = true,
-        boostViewedTabDefault = true,
-        description = "Very cool 2-second background ticks with detached hidden views and timer throttling."
-    ),
-    ECO(
-        displayName = "Eco AFK",
-        shortBadge = "1 FPS • Detached",
-        tickIntervalMs = 1_000L,
-        resolutionScale = 0.80f,
-        skipBackgroundDraw = true,
-        headlessDetachBackground = true,
-        coalesceTimers = false,
-        boostViewedTabDefault = true,
-        description = "1 FPS heartbeat with detached background views and frozen WebGL."
-    ),
-    LOW(
-        displayName = "Low Power",
-        shortBadge = "5 FPS • Attached",
-        tickIntervalMs = 200L,
-        resolutionScale = 0.85f,
-        skipBackgroundDraw = false,
+        fullWebGlIpcFreeze = true,
         headlessDetachBackground = false,
         coalesceTimers = false,
         boostViewedTabDefault = true,
-        description = "Keeps views attached at full size with 5 FPS background throttling."
+        description = "Lowest possible CPU heat. 1 staggered tick per 30s + full WebGL state/IPC freeze while views stay attached for stable sockets."
+    ),
+    ARCTIC_PULSE(
+        displayName = "Arctic Pulse",
+        shortBadge = "0.1 FPS (10s) • Zero-IPC",
+        tickIntervalMs = 10_000L,
+        resolutionScale = 0.50f,
+        skipBackgroundDraw = true,
+        fullWebGlIpcFreeze = true,
+        headlessDetachBackground = false,
+        coalesceTimers = false,
+        boostViewedTabDefault = true,
+        description = "Ultra-cool 10-second staggered ticks with full WebGL IPC freeze and attached stability."
+    ),
+    DEEP_FREEZE(
+        displayName = "Deep Freeze",
+        shortBadge = "0.2 FPS (5s) • Zero-IPC",
+        tickIntervalMs = 5_000L,
+        resolutionScale = 0.65f,
+        skipBackgroundDraw = true,
+        fullWebGlIpcFreeze = true,
+        headlessDetachBackground = false,
+        coalesceTimers = false,
+        boostViewedTabDefault = true,
+        description = "Recommended balance for 6 AFK accounts. 1 tick per 5s, full WebGL IPC freeze, normal login when viewed."
+    ),
+    ULTRA_ECO(
+        displayName = "Ultra Eco",
+        shortBadge = "0.5 FPS (2s) • Zero-IPC",
+        tickIntervalMs = 2_000L,
+        resolutionScale = 0.70f,
+        skipBackgroundDraw = true,
+        fullWebGlIpcFreeze = true,
+        headlessDetachBackground = false,
+        coalesceTimers = false,
+        boostViewedTabDefault = true,
+        description = "Cool 2-second ticks with full WebGL IPC freeze for tighter server heartbeat tolerances."
+    ),
+    ECO(
+        displayName = "Eco AFK",
+        shortBadge = "1 FPS • Zero-IPC",
+        tickIntervalMs = 1_000L,
+        resolutionScale = 0.80f,
+        skipBackgroundDraw = true,
+        fullWebGlIpcFreeze = true,
+        headlessDetachBackground = false,
+        coalesceTimers = false,
+        boostViewedTabDefault = true,
+        description = "1 FPS heartbeat with frozen background WebGL state & draw calls."
+    ),
+    LOW(
+        displayName = "Low Power",
+        shortBadge = "5 FPS • Light",
+        tickIntervalMs = 200L,
+        resolutionScale = 0.85f,
+        skipBackgroundDraw = false,
+        fullWebGlIpcFreeze = false,
+        headlessDetachBackground = false,
+        coalesceTimers = false,
+        boostViewedTabDefault = true,
+        description = "Light background visuals with 5 FPS cap."
     ),
     BALANCED(
         displayName = "Balanced",
-        shortBadge = "15 FPS • Attached",
+        shortBadge = "15 FPS • Smooth",
         tickIntervalMs = 67L,
         resolutionScale = 0.90f,
         skipBackgroundDraw = false,
+        fullWebGlIpcFreeze = false,
         headlessDetachBackground = false,
         coalesceTimers = false,
         boostViewedTabDefault = true,
@@ -98,6 +117,7 @@ enum class PowerPreset(
         tickIntervalMs = 16L,
         resolutionScale = 1.0f,
         skipBackgroundDraw = false,
+        fullWebGlIpcFreeze = false,
         headlessDetachBackground = false,
         coalesceTimers = false,
         boostViewedTabDefault = true,
@@ -111,6 +131,7 @@ enum class PowerPreset(
 }
 
 fun formatTickRate(intervalMs: Long): String = when {
+    intervalMs >= 25_000L -> "0 FPS (30s)"
     intervalMs >= 9_500L -> "0.1 FPS"
     intervalMs >= 4_500L -> "0.2 FPS"
     intervalMs >= 1_800L -> "0.5 FPS"
@@ -137,9 +158,13 @@ data class PerformanceConfig(
     val backgroundTickIntervalMs: Long = PowerPreset.DEEP_FREEZE.tickIntervalMs,
     val resolutionScale: Float = PowerPreset.DEEP_FREEZE.resolutionScale,
     val skipBackgroundWebGlDraw: Boolean = PowerPreset.DEEP_FREEZE.skipBackgroundDraw,
-    val headlessDetachBackground: Boolean = PowerPreset.DEEP_FREEZE.headlessDetachBackground,
-    val coalesceBackgroundTimers: Boolean = PowerPreset.DEEP_FREEZE.coalesceTimers,
+    val fullWebGlIpcFreeze: Boolean = PowerPreset.DEEP_FREEZE.fullWebGlIpcFreeze,
+    val headlessDetachBackground: Boolean = false,
+    val coalesceBackgroundTimers: Boolean = false,
     val blockAudioDownloads: Boolean = true,
+    val silentAudioAnchor: Boolean = true,
+    val webSocketWatchdog: Boolean = true,
+    val autoEnterPipOnMinimize: Boolean = false,
     val boostViewedTab: Boolean = true,
     val muteAllAudio: Boolean = true,
     val spoofVisibility: Boolean = true,
@@ -182,8 +207,14 @@ data class SlotRuntimeState(
     val lastHeartbeatMs: Long? = null,
     val targetTickIntervalMs: Long = PowerPreset.DEEP_FREEZE.tickIntervalMs,
     val isSkippingDraw: Boolean = false,
+    val isFullIpcFrozen: Boolean = false,
     val isHeadlessDetached: Boolean = false,
     val isThermalPaused: Boolean = false,
+    val wsOpenCount: Int = 0,
+    val wsEverConnected: Boolean = false,
+    val lastWsMessageMs: Long? = null,
+    val wsDisconnectedSinceMs: Long? = null,
+    val autoReconnectCount: Int = 0,
     val errorMessage: String? = null,
     val canGoBack: Boolean = false
 )
@@ -221,13 +252,13 @@ data class SessionDeckUiState(
             it.status == SlotStatus.ACTIVE || it.status == SlotStatus.LOADING
         }
 
-    val detachedCount: Int
-        get() = slotStates.values.count { it.isHeadlessDetached }
+    val wsLiveCount: Int
+        get() = slotStates.values.count { it.wsOpenCount > 0 }
 
     val thermalStageLabel: String
         get() = when (thermalStage) {
             1 -> "Stage 1: Deep Freeze"
-            2 -> "Stage 2: Arctic Pulse"
+            2 -> "Stage 2: Hibernate 30s"
             3 -> "Stage 3: Slot Shedding"
             else -> "Cool"
         }

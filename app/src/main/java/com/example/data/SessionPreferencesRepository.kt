@@ -19,13 +19,17 @@ private val Context.sessionDeckDataStore: DataStore<Preferences> by preferencesD
 class SessionPreferencesRepository(private val context: Context) {
 
     private object Keys {
-        val PRESET = stringPreferencesKey("power_preset_v3")
-        val BG_TICK_MS = longPreferencesKey("bg_tick_interval_ms")
-        val RES_SCALE = floatPreferencesKey("res_scale_v3")
+        val PRESET = stringPreferencesKey("power_preset_v4")
+        val BG_TICK_MS = longPreferencesKey("bg_tick_interval_ms_v4")
+        val RES_SCALE = floatPreferencesKey("res_scale_v4")
         val SKIP_BG_DRAW = booleanPreferencesKey("skip_bg_draw")
-        val HEADLESS_DETACH = booleanPreferencesKey("headless_detach_bg")
-        val COALESCE_TIMERS = booleanPreferencesKey("coalesce_bg_timers")
+        val FULL_WEBGL_IPC = booleanPreferencesKey("full_webgl_ipc_freeze")
+        val HEADLESS_DETACH = booleanPreferencesKey("headless_detach_exp_v4")
+        val COALESCE_TIMERS = booleanPreferencesKey("coalesce_bg_timers_v4")
         val BLOCK_AUDIO = booleanPreferencesKey("block_audio_downloads")
+        val SILENT_AUDIO_ANCHOR = booleanPreferencesKey("silent_audio_anchor")
+        val WS_WATCHDOG = booleanPreferencesKey("ws_watchdog")
+        val AUTO_PIP = booleanPreferencesKey("auto_enter_pip")
         val BOOST_VIEWED = booleanPreferencesKey("boost_viewed")
         val MUTE_ALL = booleanPreferencesKey("mute_all")
         val SPOOF_VISIBILITY = booleanPreferencesKey("spoof_visibility")
@@ -50,9 +54,13 @@ class SessionPreferencesRepository(private val context: Context) {
                 backgroundTickIntervalMs = prefs[Keys.BG_TICK_MS] ?: preset.tickIntervalMs,
                 resolutionScale = prefs[Keys.RES_SCALE] ?: preset.resolutionScale,
                 skipBackgroundWebGlDraw = prefs[Keys.SKIP_BG_DRAW] ?: preset.skipBackgroundDraw,
-                headlessDetachBackground = prefs[Keys.HEADLESS_DETACH] ?: preset.headlessDetachBackground,
-                coalesceBackgroundTimers = prefs[Keys.COALESCE_TIMERS] ?: preset.coalesceTimers,
+                fullWebGlIpcFreeze = prefs[Keys.FULL_WEBGL_IPC] ?: preset.fullWebGlIpcFreeze,
+                headlessDetachBackground = prefs[Keys.HEADLESS_DETACH] ?: false,
+                coalesceBackgroundTimers = prefs[Keys.COALESCE_TIMERS] ?: false,
                 blockAudioDownloads = prefs[Keys.BLOCK_AUDIO] ?: true,
+                silentAudioAnchor = prefs[Keys.SILENT_AUDIO_ANCHOR] ?: true,
+                webSocketWatchdog = prefs[Keys.WS_WATCHDOG] ?: true,
+                autoEnterPipOnMinimize = prefs[Keys.AUTO_PIP] ?: false,
                 boostViewedTab = prefs[Keys.BOOST_VIEWED] ?: preset.boostViewedTabDefault,
                 muteAllAudio = prefs[Keys.MUTE_ALL] ?: true,
                 spoofVisibility = prefs[Keys.SPOOF_VISIBILITY] ?: true,
@@ -84,9 +92,13 @@ class SessionPreferencesRepository(private val context: Context) {
             prefs[Keys.BG_TICK_MS] = config.backgroundTickIntervalMs
             prefs[Keys.RES_SCALE] = config.resolutionScale
             prefs[Keys.SKIP_BG_DRAW] = config.skipBackgroundWebGlDraw
+            prefs[Keys.FULL_WEBGL_IPC] = config.fullWebGlIpcFreeze
             prefs[Keys.HEADLESS_DETACH] = config.headlessDetachBackground
             prefs[Keys.COALESCE_TIMERS] = config.coalesceBackgroundTimers
             prefs[Keys.BLOCK_AUDIO] = config.blockAudioDownloads
+            prefs[Keys.SILENT_AUDIO_ANCHOR] = config.silentAudioAnchor
+            prefs[Keys.WS_WATCHDOG] = config.webSocketWatchdog
+            prefs[Keys.AUTO_PIP] = config.autoEnterPipOnMinimize
             prefs[Keys.BOOST_VIEWED] = config.boostViewedTab
             prefs[Keys.MUTE_ALL] = config.muteAllAudio
             prefs[Keys.SPOOF_VISIBILITY] = config.spoofVisibility

@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -15,13 +16,25 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.engine.SessionPoolHolder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class SessionKeeperService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var keepAlivePumpJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -35,7 +48,7 @@ class SessionKeeperService : Service() {
         }
 
         val onlineCount = intent?.getIntExtra(EXTRA_ONLINE_COUNT, 0) ?: 0
-        val modeLabel = intent?.getStringExtra(EXTRA_MODE_LABEL) ?: "Eco AFK"
+        val modeLabel = intent?.getStringExtra(EXTRA_MODE_LABEL) ?: "Deep Freeze"
         val notification = buildNotification(onlineCount, modeLabel)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -48,7 +61,8 @@ class SessionKeeperService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        acquireWakeLock()
+        acquireLocks()
+        startKeepAlivePump()
         _isRunning.value = true
         return START_STICKY
     }
@@ -59,7 +73,9 @@ class SessionKeeperService : Service() {
     }
 
     override fun onDestroy() {
-        releaseWakeLock()
+        stopKeepAlivePump()
+        serviceScope.cancel()
+        releaseLocks()
         _isRunning.value = false
         super.onDestroy()
     }
@@ -67,32 +83,74 @@ class SessionKeeperService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun stopSelfCleanly() {
-        releaseWakeLock()
+        stopKeepAlivePump()
+        releaseLocks()
         _isRunning.value = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-        wakeLock = pm.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "SessionDeck::BackgroundKeepAlive"
-        ).apply {
-            setReferenceCounted(false)
-            // Acquire for up to 6 hours; renewed on state updates
-            acquire(6 * 60 * 60 * 1000L)
+    private fun startKeepAlivePump() {
+        if (keepAlivePumpJob?.isActive == true) return
+        keepAlivePumpJob = serviceScope.launch {
+            while (isActive) {
+                delay(5_000L)
+                runCatching {
+                    SessionPoolHolder.get(applicationContext).pumpNativeKeepAlive()
+                }
+            }
         }
     }
 
-    private fun releaseWakeLock() {
+    private fun stopKeepAlivePump() {
+        keepAlivePumpJob?.cancel()
+        keepAlivePumpJob = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        if (wakeLock?.isHeld != true) {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wakeLock = pm?.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "SessionDeck::BackgroundKeepAlive"
+            )?.apply {
+                setReferenceCounted(false)
+                // Acquire for up to 6 hours; renewed on state updates
+                acquire(6 * 60 * 60 * 1000L)
+            }
+        }
+
+        if (wifiLock?.isHeld != true) {
+            runCatching {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "SessionDeck::WifiKeepAlive")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        }
+    }
+
+    private fun releaseLocks() {
         runCatching {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
             }
         }
         wakeLock = null
+
+        runCatching {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+            }
+        }
+        wifiLock = null
     }
 
     private fun createNotificationChannel() {

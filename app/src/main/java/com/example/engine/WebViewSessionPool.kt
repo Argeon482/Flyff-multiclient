@@ -168,8 +168,13 @@ class WebViewSessionPool(
                     errorMessage = null,
                     canGoBack = false,
                     isSkippingDraw = false,
+                    isFullIpcFrozen = false,
                     isHeadlessDetached = false,
-                    isThermalPaused = thermalPaused
+                    isThermalPaused = thermalPaused,
+                    wsOpenCount = 0,
+                    wsEverConnected = false,
+                    lastWsMessageMs = null,
+                    wsDisconnectedSinceMs = null
                 )
             }
         }
@@ -192,11 +197,39 @@ class WebViewSessionPool(
                         status = SlotStatus.LOADING,
                         loadProgress = 10,
                         errorMessage = null,
-                        isHeadlessDetached = false
+                        isHeadlessDetached = false,
+                        wsOpenCount = 0,
+                        wsDisconnectedSinceMs = null
                     )
                 }
                 syncAttachmentAndPerformance()
                 webView.reload()
+            }
+        }
+    }
+
+    fun markAutoReconnected(slotIndex: Int) {
+        mainHandler.post {
+            updateSlotState(slotIndex) {
+                it.copy(
+                    autoReconnectCount = it.autoReconnectCount + 1,
+                    wsDisconnectedSinceMs = null
+                )
+            }
+        }
+    }
+
+    /**
+     * Invoked every 5 seconds by SessionKeeperService while the app is minimized.
+     * Pumping evaluateJavascript wakes Chromium's Blink main thread from native Java so
+     * WebSockets and throttled timers stay alive without needing the screen open.
+     */
+    fun pumpNativeKeepAlive() {
+        mainHandler.post {
+            webViews.values.forEach { wv ->
+                runCatching {
+                    wv.evaluateJavascript(BrowserGovernorScript.NATIVE_PUMP_CALL, null)
+                }
             }
         }
     }
@@ -348,9 +381,11 @@ class WebViewSessionPool(
             tickIntervalMs = effectiveTickMs,
             resolutionScale = performance.resolutionScale,
             skipDraw = effectiveSkipDraw,
+            fullIpcFreeze = effectiveSkipDraw && performance.fullWebGlIpcFreeze,
             isBackground = isBackground,
             headlessDetached = false,
             coalesceTimers = performance.coalesceBackgroundTimers,
+            silentAudioAnchor = performance.silentAudioAnchor,
             muted = effectiveMuted,
             spoofVisibility = performance.spoofVisibility,
             fallbackViewportWidth = vpW,
@@ -570,9 +605,11 @@ class WebViewSessionPool(
             tickIntervalMs = effectiveTickMs,
             resolutionScale = perf.resolutionScale,
             skipDraw = effectiveSkipDraw,
+            fullIpcFreeze = effectiveSkipDraw && perf.fullWebGlIpcFreeze,
             isBackground = isBackground,
             headlessDetached = isDetached,
             coalesceTimers = perf.coalesceBackgroundTimers,
+            silentAudioAnchor = perf.silentAudioAnchor,
             muted = effectiveMuted,
             spoofVisibility = perf.spoofVisibility,
             fallbackViewportWidth = vpW,
@@ -591,6 +628,7 @@ class WebViewSessionPool(
         val isBackground = viewedSlotIndex != slotIndex
         val effectiveTickMs = computeTargetTickIntervalMs(slotIndex, performance)
         val effectiveSkipDraw = computeSkipDraw(slotIndex, performance)
+        val effectiveFullIpcFreeze = effectiveSkipDraw && performance.fullWebGlIpcFreeze
         val effectiveMuted = performance.muteAllAudio || slotConfig.muted
         val effectiveScale = if (!isBackground) 1.0f else performance.resolutionScale
 
@@ -599,9 +637,11 @@ class WebViewSessionPool(
             tickIntervalMs = effectiveTickMs,
             resolutionScale = effectiveScale,
             skipDraw = effectiveSkipDraw,
+            fullIpcFreeze = effectiveFullIpcFreeze,
             isBackground = isBackground,
             headlessDetached = willBeDetached,
             coalesceTimers = performance.coalesceBackgroundTimers,
+            silentAudioAnchor = performance.silentAudioAnchor,
             muted = effectiveMuted,
             spoofVisibility = performance.spoofVisibility
         )
@@ -611,6 +651,7 @@ class WebViewSessionPool(
             it.copy(
                 targetTickIntervalMs = effectiveTickMs,
                 isSkippingDraw = effectiveSkipDraw,
+                isFullIpcFrozen = effectiveFullIpcFreeze,
                 isHeadlessDetached = willBeDetached
             )
         }
@@ -682,16 +723,41 @@ class WebViewSessionPool(
 
     private inner class SlotJsBridge(private val slotId: Int) {
         @JavascriptInterface
-        fun onHeartbeat(reportedSlotId: Int, measuredFpsX10: Int, title: String) {
+        fun onHeartbeat(
+            reportedSlotId: Int,
+            measuredFpsX10: Int,
+            title: String,
+            wsOpenCount: Int,
+            wsEverConnected: Boolean,
+            lastWsMsgAgeSec: Int
+        ) {
             val id = if (reportedSlotId in 1..SLOT_COUNT) reportedSlotId else slotId
+            val now = System.currentTimeMillis()
             mainHandler.post {
                 updateSlotState(id) { state ->
                     if (state.status == SlotStatus.IDLE) return@updateSlotState state
+                    val openSockets = wsOpenCount.coerceAtLeast(0)
+                    val everConn = state.wsEverConnected || wsEverConnected || openSockets > 0
+                    val lastMsgMs = if (lastWsMsgAgeSec >= 0) {
+                        now - (lastWsMsgAgeSec * 1000L)
+                    } else {
+                        state.lastWsMessageMs
+                    }
+                    val disconnectedSince = when {
+                        openSockets > 0 -> null
+                        everConn && state.wsDisconnectedSinceMs == null -> now
+                        everConn -> state.wsDisconnectedSinceMs
+                        else -> null
+                    }
                     state.copy(
                         status = SlotStatus.ACTIVE,
                         measuredFpsX10 = measuredFpsX10.coerceAtLeast(0),
                         pageTitle = title.takeIf { it.isNotBlank() } ?: state.pageTitle,
-                        lastHeartbeatMs = System.currentTimeMillis()
+                        lastHeartbeatMs = now,
+                        wsOpenCount = openSockets,
+                        wsEverConnected = everConn,
+                        lastWsMessageMs = lastMsgMs,
+                        wsDisconnectedSinceMs = disconnectedSince
                     )
                 }
             }

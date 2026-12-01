@@ -25,13 +25,17 @@ import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PauseCircleOutline
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.Button
@@ -66,6 +70,7 @@ import com.example.ui.theme.MintPrimary
 import kotlin.math.roundToInt
 
 private val TICK_RATE_OPTIONS = listOf(
+    30_000L to "0 FPS (30s)",
     10_000L to "0.1 FPS (10s)",
     5_000L to "0.2 FPS (5s)",
     2_000L to "0.5 FPS (2s)",
@@ -84,6 +89,7 @@ fun PowerScreen(
     onUpdatePerformance: ((PerformanceConfig) -> PerformanceConfig) -> Unit,
     onToggleForegroundService: (Boolean) -> Unit,
     onEnterStealthMode: () -> Unit,
+    onEnterPipMode: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -184,7 +190,7 @@ fun PowerScreen(
                                     color = if (uiState.thermalStage > 0) tempColor else MintPrimary
                                 )
                                 Text(
-                                    text = "${uiState.detachedCount} Detached • ${formatTickRate(uiState.effectiveTickIntervalMs)}",
+                                    text = "${uiState.wsLiveCount} WS Live • ${formatTickRate(uiState.effectiveTickIntervalMs)}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = CyanSecondary
                                 )
@@ -386,13 +392,18 @@ fun PowerScreen(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             PowerToggleRow(
-                                icon = Icons.Rounded.AspectRatio,
-                                title = stringResource(R.string.power_headless_detach_title),
-                                subtitle = stringResource(R.string.power_headless_detach_desc),
-                                checked = perf.headlessDetachBackground,
-                                testTag = "toggle_headless_detach",
+                                icon = Icons.Rounded.Tune,
+                                title = stringResource(R.string.power_full_ipc_freeze_title),
+                                subtitle = stringResource(R.string.power_full_ipc_freeze_desc),
+                                checked = perf.fullWebGlIpcFreeze,
+                                testTag = "toggle_full_webgl_ipc_freeze",
                                 onCheckedChange = { checked ->
-                                    onUpdatePerformance { it.copy(headlessDetachBackground = checked) }
+                                    onUpdatePerformance {
+                                        it.copy(
+                                            fullWebGlIpcFreeze = checked,
+                                            skipBackgroundWebGlDraw = if (checked) true else it.skipBackgroundWebGlDraw
+                                        )
+                                    }
                                 }
                             )
 
@@ -461,6 +472,19 @@ fun PowerScreen(
                                     onUpdatePerformance { it.copy(spoofVisibility = checked) }
                                 }
                             )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            PowerToggleRow(
+                                icon = Icons.Rounded.AspectRatio,
+                                title = stringResource(R.string.power_headless_detach_title),
+                                subtitle = stringResource(R.string.power_headless_detach_desc),
+                                checked = perf.headlessDetachBackground,
+                                testTag = "toggle_headless_detach",
+                                onCheckedChange = { checked ->
+                                    onUpdatePerformance { it.copy(headlessDetachBackground = checked) }
+                                }
+                            )
                         }
                     }
 
@@ -520,7 +544,7 @@ fun PowerScreen(
                                         modifier = Modifier.testTag("thermal_ceiling_slider")
                                     )
                                     Text(
-                                        text = "Stage 1 (${"%.1f".format(perf.thermalTargetCelsius)}°C): Deep Freeze • Stage 2 (${"%.1f".format(perf.thermalTargetCelsius + 2f)}°C): Arctic Pulse",
+                                        text = "Stage 1 (${"%.1f".format(perf.thermalTargetCelsius)}°C): Deep Freeze (5s) • Stage 2 (${"%.1f".format(perf.thermalTargetCelsius + 2f)}°C): Deep Hibernation (30s)",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -569,6 +593,39 @@ fun PowerScreen(
                             )
 
                             PowerToggleRow(
+                                icon = Icons.Rounded.PictureInPictureAlt,
+                                title = stringResource(R.string.power_auto_pip_title),
+                                subtitle = stringResource(R.string.power_auto_pip_desc),
+                                checked = perf.autoEnterPipOnMinimize,
+                                testTag = "toggle_auto_enter_pip",
+                                onCheckedChange = { checked ->
+                                    onUpdatePerformance { it.copy(autoEnterPipOnMinimize = checked) }
+                                }
+                            )
+
+                            PowerToggleRow(
+                                icon = Icons.Rounded.Sync,
+                                title = stringResource(R.string.power_ws_watchdog_title),
+                                subtitle = stringResource(R.string.power_ws_watchdog_desc),
+                                checked = perf.webSocketWatchdog,
+                                testTag = "toggle_ws_watchdog",
+                                onCheckedChange = { checked ->
+                                    onUpdatePerformance { it.copy(webSocketWatchdog = checked) }
+                                }
+                            )
+
+                            PowerToggleRow(
+                                icon = Icons.Rounded.GraphicEq,
+                                title = stringResource(R.string.power_silent_audio_anchor_title),
+                                subtitle = stringResource(R.string.power_silent_audio_anchor_desc),
+                                checked = perf.silentAudioAnchor,
+                                testTag = "toggle_silent_audio_anchor",
+                                onCheckedChange = { checked ->
+                                    onUpdatePerformance { it.copy(silentAudioAnchor = checked) }
+                                }
+                            )
+
+                            PowerToggleRow(
                                 icon = Icons.Rounded.Bedtime,
                                 title = stringResource(R.string.power_keep_screen_awake_title),
                                 subtitle = stringResource(R.string.power_keep_screen_awake_desc),
@@ -598,11 +655,27 @@ fun PowerScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
+                            Button(
+                                onClick = onEnterPipMode,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("power_enter_pip_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_enter_pip))
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Button(
+                                OutlinedButton(
                                     onClick = onEnterStealthMode,
                                     modifier = Modifier
                                         .weight(1f)

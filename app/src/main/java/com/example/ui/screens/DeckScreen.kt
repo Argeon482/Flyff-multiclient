@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
@@ -83,6 +84,7 @@ fun DeckScreen(
     onStopAll: () -> Unit,
     onCyclePowerPreset: () -> Unit,
     onEnterStealthMode: () -> Unit,
+    onEnterPipMode: () -> Unit,
     onStartSlot: (Int) -> Unit,
     onStopSlot: (Int) -> Unit,
     onOpenSlot: (Int) -> Unit,
@@ -110,7 +112,8 @@ fun DeckScreen(
                         onStartAll = onStartAll,
                         onStopAll = onStopAll,
                         onCyclePowerPreset = onCyclePowerPreset,
-                        onEnterStealthMode = onEnterStealthMode
+                        onEnterStealthMode = onEnterStealthMode,
+                        onEnterPipMode = onEnterPipMode
                     )
                 }
 
@@ -146,7 +149,8 @@ private fun DeckHeaderPanel(
     onStartAll: () -> Unit,
     onStopAll: () -> Unit,
     onCyclePowerPreset: () -> Unit,
-    onEnterStealthMode: () -> Unit
+    onEnterStealthMode: () -> Unit,
+    onEnterPipMode: () -> Unit
 ) {
     val targetC = uiState.performance.thermalTargetCelsius
     val tempColor = when {
@@ -197,6 +201,18 @@ private fun DeckHeaderPanel(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+
+                FilledTonalIconButton(
+                    onClick = onEnterPipMode,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("enter_pip_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PictureInPictureAlt,
+                        contentDescription = stringResource(R.string.cd_pip_mode)
                     )
                 }
 
@@ -556,20 +572,32 @@ private fun SessionSlotCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val wsDropped = runtime.status == SlotStatus.ACTIVE &&
+                        runtime.wsEverConnected &&
+                        runtime.wsOpenCount == 0
                     Text(
                         text = when {
                             runtime.isThermalPaused -> "Thermal Pause (Cooling)"
                             runtime.status == SlotStatus.IDLE -> stringResource(R.string.slot_state_idle)
                             runtime.status == SlotStatus.LOADING -> "${stringResource(R.string.slot_state_loading)} ${runtime.loadProgress}%"
                             runtime.status == SlotStatus.ACTIVE -> when {
-                                runtime.isHeadlessDetached -> "Detached • Zero GPU"
+                                wsDropped -> "WS Dropped • Reconnecting…"
+                                runtime.wsOpenCount > 0 && runtime.isFullIpcFrozen -> "WS Live • Zero-IPC"
+                                runtime.wsOpenCount > 0 -> "WS Live (${runtime.wsOpenCount})"
+                                runtime.isHeadlessDetached -> "Detached (Exp)"
+                                runtime.isFullIpcFrozen -> "Attached • Zero-IPC"
                                 runtime.isSkippingDraw -> "Attached • GPU Frozen"
                                 else -> stringResource(R.string.slot_state_active)
                             }
                             else -> runtime.errorMessage ?: stringResource(R.string.slot_state_error)
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (runtime.isHeadlessDetached && runtime.status == SlotStatus.ACTIVE) CyanSecondary else accentColor,
+                        color = when {
+                            wsDropped -> CoralError
+                            runtime.wsOpenCount > 0 && runtime.status == SlotStatus.ACTIVE -> MintPrimary
+                            runtime.isFullIpcFrozen && runtime.status == SlotStatus.ACTIVE -> CyanSecondary
+                            else -> accentColor
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -591,9 +619,9 @@ private fun SessionSlotCard(
                     ) {
                         Text(
                             text = if (isRunning) {
-                                val hbAgeSec = runtime.lastHeartbeatMs?.let { ((nowMs - it) / 1000L).coerceAtLeast(0L) }
-                                if (runtime.isHeadlessDetached && hbAgeSec != null) {
-                                    "Live ${hbAgeSec}s ago"
+                                val wsAgeSec = runtime.lastWsMessageMs?.let { ((nowMs - it) / 1000L).coerceAtLeast(0L) }
+                                if (runtime.wsOpenCount > 0 && wsAgeSec != null) {
+                                    "WS ${wsAgeSec}s • ${formatTickRate(runtime.targetTickIntervalMs)}"
                                 } else if (runtime.measuredFpsX10 > 0) {
                                     formatMeasuredFps(runtime.measuredFpsX10)
                                 } else {
@@ -603,7 +631,9 @@ private fun SessionSlotCard(
                                 "-- FPS"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = formatUptime(runtime.startedAtMs, nowMs),

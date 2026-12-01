@@ -14,6 +14,7 @@ import com.example.data.SlotRuntimeState
 import com.example.data.SlotStatus
 import com.example.data.formatTickRate
 import com.example.engine.DeviceTelemetryMonitor
+import com.example.engine.SessionPoolHolder
 import com.example.engine.WebViewSessionPool
 import com.example.service.SessionKeeperService
 import kotlinx.coroutines.delay
@@ -29,13 +30,14 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
 
     private val appContext = application.applicationContext
     private val repository = SessionPreferencesRepository(appContext)
-    val sessionPool = WebViewSessionPool(appContext)
+    val sessionPool: WebViewSessionPool = SessionPoolHolder.get(appContext)
     private val telemetryMonitor = DeviceTelemetryMonitor(appContext)
 
     private val _uiState = MutableStateFlow(SessionDeckUiState())
     val uiState: StateFlow<SessionDeckUiState> = _uiState.asStateFlow()
 
     private var lastShedActionMs = 0L
+    private val lastAutoReconnectMs = mutableMapOf<Int, Long>()
 
     init {
         telemetryMonitor.start()
@@ -62,8 +64,8 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
                 val stageToast = if (stage > prevStage && stage >= 1) {
                     val tempStr = "%.1f".format(snap.telemetry.batteryTempCelsius)
                     when (stage) {
-                        1 -> "Thermal Guard Stage 1 ($tempStr°C): Deep Freeze 0.2 FPS + Headless Detach"
-                        2 -> "Thermal Guard Stage 2 ($tempStr°C): Arctic Pulse 0.1 FPS + Headless Detach"
+                        1 -> "Thermal Guard Stage 1 ($tempStr°C): Deep Freeze 0.2 FPS + Full IPC Freeze"
+                        2 -> "Thermal Guard Stage 2 ($tempStr°C): Deep Hibernation 0 FPS (30s) + Full IPC Freeze"
                         else -> "Thermal Guard Stage 3 ($tempStr°C): Emergency cooling engaged"
                     }
                 } else {
@@ -100,14 +102,16 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
 
-        // 1-second clock ticker for live uptime counters and periodic thermal API checks
+        // 1-second clock ticker for live uptime counters, thermal checks, and WebSocket watchdog
         viewModelScope.launch {
             while (isActive) {
                 delay(1000L)
-                _uiState.update { it.copy(nowMs = System.currentTimeMillis()) }
-                if ((System.currentTimeMillis() / 1000L) % 5L == 0L) {
+                val now = System.currentTimeMillis()
+                _uiState.update { it.copy(nowMs = now) }
+                if ((now / 1000L) % 5L == 0L) {
                     telemetryMonitor.refreshThermalStatus()
                 }
+                checkWebSocketWatchdog(now)
             }
         }
     }
@@ -241,6 +245,7 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
             backgroundTickIntervalMs = preset.tickIntervalMs,
             resolutionScale = preset.resolutionScale,
             skipBackgroundWebGlDraw = preset.skipBackgroundDraw,
+            fullWebGlIpcFreeze = preset.fullWebGlIpcFreeze,
             headlessDetachBackground = preset.headlessDetachBackground,
             coalesceBackgroundTimers = preset.coalesceTimers,
             boostViewedTab = preset.boostViewedTabDefault
@@ -251,13 +256,14 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
     fun cycleQuickPowerPreset() {
         val current = _uiState.value.performance.preset
         val next = when (current) {
+            PowerPreset.HIBERNATE -> PowerPreset.ARCTIC_PULSE
             PowerPreset.ARCTIC_PULSE -> PowerPreset.DEEP_FREEZE
             PowerPreset.DEEP_FREEZE -> PowerPreset.ULTRA_ECO
             PowerPreset.ULTRA_ECO -> PowerPreset.ECO
             PowerPreset.ECO -> PowerPreset.LOW
             PowerPreset.LOW -> PowerPreset.BALANCED
             PowerPreset.BALANCED -> PowerPreset.INTERACTIVE
-            PowerPreset.INTERACTIVE -> PowerPreset.ARCTIC_PULSE
+            PowerPreset.INTERACTIVE -> PowerPreset.HIBERNATE
         }
         selectPowerPreset(next)
     }
@@ -266,8 +272,16 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
         savePerformance(transform(_uiState.value.performance))
     }
 
+    private var isPipMode = false
+
     fun toggleStealthMode(enabled: Boolean) {
         _uiState.update { it.copy(isStealthMode = enabled) }
+        syncViewedWebView()
+    }
+
+    fun setPipMode(enabled: Boolean) {
+        if (isPipMode == enabled) return
+        isPipMode = enabled
         syncViewedWebView()
     }
 
@@ -287,7 +301,7 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun syncViewedWebView() {
         val state = _uiState.value
-        val activeViewerSlot = if (state.currentTab == AppTab.VIEWER && !state.isStealthMode) {
+        val activeViewerSlot = if (state.currentTab == AppTab.VIEWER && !state.isStealthMode && !isPipMode) {
             state.selectedViewerSlot
         } else {
             null
@@ -298,9 +312,10 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
     /**
      * Hysteresis-backed 3-Stage Progressive Thermal Governor:
      * - Stage 0 (Cool): < target (exits stage 1 once cooled 1.0°C below target)
-     * - Stage 1 (Warm): >= target or OS thermal MODERATE -> forces Deep Freeze (0.2 FPS + Headless Detach + GPU/timer freeze)
-     * - Stage 2 (Hot): >= target + 2.0°C or OS thermal SEVERE -> forces Arctic Pulse (0.1 FPS + Headless Detach)
+     * - Stage 1 (Warm): >= target or OS thermal MODERATE -> forces Deep Freeze (0.2 FPS + Full IPC Freeze)
+     * - Stage 2 (Hot): >= target + 2.0°C or OS thermal SEVERE -> forces Deep Hibernation (0 FPS / 30s + Full IPC Freeze)
      * - Stage 3 (Critical): >= target + 3.5°C AND opt-in thermalAutoShedSlots -> pauses highest-numbered slots until cooled
+     * Note: Never forces Experimental Headless Detach, so background sockets stay connected.
      */
     private fun evaluateThermalStage(
         perf: PerformanceConfig,
@@ -331,19 +346,40 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
             backgroundTickIntervalMs = maxOf(base.backgroundTickIntervalMs, PowerPreset.DEEP_FREEZE.tickIntervalMs),
             resolutionScale = minOf(base.resolutionScale, 0.50f),
             skipBackgroundWebGlDraw = true,
-            headlessDetachBackground = true,
-            coalesceBackgroundTimers = true,
+            fullWebGlIpcFreeze = true,
             muteAllAudio = true
         )
         2, 3 -> base.copy(
-            backgroundTickIntervalMs = maxOf(base.backgroundTickIntervalMs, PowerPreset.ARCTIC_PULSE.tickIntervalMs),
+            backgroundTickIntervalMs = maxOf(base.backgroundTickIntervalMs, PowerPreset.HIBERNATE.tickIntervalMs),
             resolutionScale = 0.50f,
             skipBackgroundWebGlDraw = true,
-            headlessDetachBackground = true,
-            coalesceBackgroundTimers = true,
+            fullWebGlIpcFreeze = true,
             muteAllAudio = true
         )
         else -> base
+    }
+
+    private fun checkWebSocketWatchdog(nowMs: Long) {
+        val state = _uiState.value
+        if (!state.performance.webSocketWatchdog) return
+
+        state.slotStates.forEach { (slotIdx, runtime) ->
+            if (runtime.status != SlotStatus.ACTIVE) return@forEach
+            val droppedAt = runtime.wsDisconnectedSinceMs ?: return@forEach
+            if (!runtime.wsEverConnected || runtime.wsOpenCount > 0) return@forEach
+            if ((nowMs - droppedAt) < 12_000L) return@forEach
+
+            val lastAttempt = lastAutoReconnectMs[slotIdx] ?: 0L
+            if ((nowMs - lastAttempt) < 45_000L) return@forEach
+
+            val cfg = state.slotConfigs.firstOrNull { it.slotIndex == slotIdx } ?: return@forEach
+            lastAutoReconnectMs[slotIdx] = nowMs
+            sessionPool.markAutoReconnected(slotIdx)
+            sessionPool.reloadSlot(slotIdx, cfg)
+            _uiState.update {
+                it.copy(snackbarMessage = "Slot $slotIdx WebSocket dropped — auto-reconnecting")
+            }
+        }
     }
 
     private fun handleThermalSlotShedding(
@@ -415,8 +451,10 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
     override fun onCleared() {
         telemetryMonitor.stop()
         sessionPool.flushAllCookies()
-        sessionPool.destroyAll()
-        SessionKeeperService.stop(appContext)
+        // Keep singleton WebViewSessionPool alive if the Foreground Service is still guarding sessions!
+        if (!SessionKeeperService.isRunning.value) {
+            sessionPool.destroyAll()
+        }
         super.onCleared()
     }
 
