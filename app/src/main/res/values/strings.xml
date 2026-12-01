@@ -1,0 +1,92 @@
+<resources>
+    <string name="app_name">Session Deck</string>
+
+    <!-- Navigation -->
+    <string name="nav_deck">Deck</string>
+    <string name="nav_viewer">Viewer</string>
+    <string name="nav_power">Power</string>
+
+    <!-- Header & Status -->
+    <string name="deck_subtitle">6 Isolated Chromium Profiles</string>
+    <string name="status_online_count">%1$d / 6 Online</string>
+    <string name="status_multi_profile_active">Isolated Cookies Active</string>
+    <string name="status_multi_profile_fallback">Legacy WebView (Update Chrome)</string>
+    <string name="status_keeper_running">Background Guard ON</string>
+    <string name="status_keeper_stopped">Background Guard OFF</string>
+
+    <!-- Actions -->
+    <string name="action_launch_all">Start All</string>
+    <string name="action_stop_all">Stop All</string>
+    <string name="action_stealth_mode">OLED Saver</string>
+    <string name="action_start_slot">Start</string>
+    <string name="action_stop_slot">Stop</string>
+    <string name="action_reload_slot">Reload</string>
+    <string name="action_open_slot">View</string>
+    <string name="action_edit_slot">Configure</string>
+    <string name="action_clear_cookies">Clear Cookies</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm_clear">Clear Data</string>
+    <string name="action_open_battery_settings">Open Battery Settings</string>
+    <string name="action_exit_stealth">Hold or double-tap to wake display</string>
+
+    <!-- Slot States -->
+    <string name="slot_state_idle">Stopped</string>
+    <string name="slot_state_loading">Connecting…</string>
+    <string name="slot_state_active">Online</string>
+    <string name="slot_state_error">Error</string>
+    <string name="slot_profile_badge">Profile %1$s</string>
+    <string name="slot_config_title">Configure Slot %1$d</string>
+    <string name="slot_label_hint">Character or Slot Name</string>
+    <string name="slot_url_hint">Game URL</string>
+    <string name="slot_mute_label">Mute Slot Audio</string>
+    <string name="slot_clear_cookies_title">Clear Slot %1$d Cookies?</string>
+    <string name="slot_clear_cookies_body">This signs out only Slot %1$d (%2$s) and clears its isolated cookies and local storage without affecting the other 5 slots.</string>
+
+    <!-- Power & Performance -->
+    <string name="power_title">Thermal &amp; Power Governor</string>
+    <string name="power_preset_section">Performance Preset</string>
+    <string name="power_fine_tune_section">Browser Throttling Controls</string>
+    <string name="power_background_section">Background Keep-Alive</string>
+    <string name="power_device_telemetry">Device Telemetry</string>
+    <string name="power_fps_cap_label">Background FPS Cap</string>
+    <string name="power_resolution_scale_label">WebGL Resolution Scale</string>
+    <string name="power_skip_bg_draw_title">Skip WebGL Draw on Background Tabs</string>
+    <string name="power_skip_bg_draw_desc">Keeps game JS ticks and WebSockets alive while dropping background GPU rendering to near zero.</string>
+    <string name="power_boost_active_title">Boost Active Viewed Tab</string>
+    <string name="power_boost_active_desc">Runs only the currently viewed slot at 30 FPS for smooth setup while keeping the other 5 tabs throttled.</string>
+    <string name="power_mute_all_title">Mute All Game Audio</string>
+    <string name="power_mute_all_desc">Disables Chromium audio pipelines across all 6 slots to reduce CPU wakeups and heat.</string>
+    <string name="power_visibility_spoof_title">Anti-Idle Visibility Guard</string>
+    <string name="power_visibility_spoof_desc">Spoofs document visibility and focus so tabs never sleep or disconnect when switched.</string>
+    <string name="power_thermal_guard_title">Auto Thermal Cooldown (42°C)</string>
+    <string name="power_thermal_guard_desc">Automatically drops to Ultra Eco (1 FPS + skip background draw) if battery temperature reaches 42°C.</string>
+    <string name="power_keep_screen_awake_title">Keep Screen Awake While Open</string>
+    <string name="power_keep_screen_awake_desc">Prevents screen sleep while using Session Deck or OLED Saver mode.</string>
+    <string name="power_fg_service_title">Foreground Keep-Alive Service</string>
+    <string name="power_fg_service_desc">Holds a partial CPU WakeLock and ongoing notification so Android does not suspend sessions when minimized.</string>
+    <string name="power_battery_tip">For overnight AFK sessions, set Session Deck to Unrestricted in Android Battery Settings so your phone OS does not freeze background processes.</string>
+
+    <!-- Viewer -->
+    <string name="viewer_empty_title">Slot %1$d is Stopped</string>
+    <string name="viewer_empty_desc">Tap Start to launch its isolated Chromium profile and auto-login to Flyff Universe.</string>
+    <string name="viewer_desktop_mode">Desktop UA</string>
+    <string name="viewer_url_placeholder">https://universe.flyff.com/play</string>
+
+    <!-- Foreground Service Notification -->
+    <string name="notif_channel_name">Active Session Guard</string>
+    <string name="notif_channel_desc">Keeps isolated browser game sessions alive in the background.</string>
+    <string name="notif_title">Session Deck Active</string>
+    <string name="notif_body_running">%1$d of 6 slots online • %2$s mode</string>
+    <string name="notif_action_stop">Stop Guard</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_stealth_mode">Enter OLED power saver overlay</string>
+    <string name="cd_slot_status">Slot connection status indicator</string>
+    <string name="cd_reload">Reload current slot</string>
+    <string name="cd_settings">Configure slot</string>
+    <string name="cd_mute">Toggle slot mute</string>
+    <string name="cd_desktop_ua">Toggle desktop user agent</string>
+    <string name="cd_stop_slot">Stop session</string>
+    <string name="cd_start_slot">Start session</string>
+</resources>

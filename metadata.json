@@ -1,0 +1,6 @@
+{
+  "name": "Session Deck",
+  "description": "Lightweight 6-slot isolated Chromium session deck with FPS/resolution thermal throttling and background keep-alive for web browser games.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
