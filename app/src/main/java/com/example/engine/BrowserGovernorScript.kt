@@ -8,53 +8,175 @@ object BrowserGovernorScript {
         resolutionScale: Float,
         skipDraw: Boolean,
         isBackground: Boolean,
-        microViewport: Boolean,
+        headlessDetached: Boolean,
         coalesceTimers: Boolean,
         muted: Boolean,
-        spoofVisibility: Boolean
+        spoofVisibility: Boolean,
+        fallbackViewportWidth: Int,
+        fallbackViewportHeight: Int
     ): String = """
         (function() {
             if (window.__sessionDeckInstalled) {
                 if (typeof window.__sessionDeckUpdateConfig === 'function') {
-                    window.__sessionDeckUpdateConfig($tickIntervalMs, $resolutionScale, $skipDraw, $isBackground, $microViewport, $coalesceTimers, $muted, $spoofVisibility);
+                    window.__sessionDeckUpdateConfig($tickIntervalMs, $resolutionScale, $skipDraw, $isBackground, $headlessDetached, $coalesceTimers, $muted, $spoofVisibility);
                 }
                 return;
             }
             window.__sessionDeckInstalled = true;
 
             var origDpr = window.devicePixelRatio || 1;
+            var spoofW = Math.max(360, $fallbackViewportWidth);
+            var spoofH = Math.max(640, $fallbackViewportHeight);
+
             var cfg = {
                 slotId: $slotIndex,
                 tickIntervalMs: $tickIntervalMs,
                 resScale: $resolutionScale,
                 skipDraw: $skipDraw,
                 isBackground: $isBackground,
-                microViewport: $microViewport,
+                headlessDetached: $headlessDetached,
                 coalesceTimers: $coalesceTimers,
                 muted: $muted,
                 spoofVisibility: $spoofVisibility
             };
             window.__sessionDeckConfig = cfg;
 
-            // Keep direct references to native timers before any coalescing wrapper
             var nativeSetTimeout = window.setTimeout.bind(window);
             var nativeClearTimeout = window.clearTimeout.bind(window);
             var nativeSetInterval = window.setInterval.bind(window);
-            var nativeClearInterval = window.clearInterval.bind(window);
 
-            // 1. Dynamic devicePixelRatio downscaling to drastically cut WebGL fill-rate
+            // Capture original viewport getters so active viewing is 100% real and untouched
+            var origInnerW = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+            var origInnerH = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+            var origOuterW = Object.getOwnPropertyDescriptor(window, 'outerWidth');
+            var origOuterH = Object.getOwnPropertyDescriptor(window, 'outerHeight');
+            var origClientW = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth');
+            var origClientH = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight');
+
+            function readRealW() {
+                try {
+                    var w = origInnerW && origInnerW.get ? origInnerW.get.call(window) : 0;
+                    if (w > 100) { spoofW = w; return w; }
+                } catch (e) {}
+                return spoofW;
+            }
+
+            function readRealH() {
+                try {
+                    var h = origInnerH && origInnerH.get ? origInnerH.get.call(window) : 0;
+                    if (h > 100) { spoofH = h; return h; }
+                } catch (e) {}
+                return spoofH;
+            }
+
+            function snapshotViewportIfReal() {
+                readRealW();
+                readRealH();
+            }
+
+            // 1. Dynamic devicePixelRatio:
+            // CRITICAL: ALWAYS return true native origDpr when viewing so login UI is 100% normal & clickable!
+            // Only downscale DPR when tab is in the background!
             try {
                 Object.defineProperty(window, 'devicePixelRatio', {
                     configurable: true,
                     get: function() {
-                        if (cfg.isBackground && cfg.microViewport) return 0.35;
+                        if (!cfg.isBackground) return origDpr;
                         if (cfg.resScale >= 0.99) return origDpr;
-                        return Math.max(0.35, Math.min(origDpr, cfg.resScale));
+                        return Math.max(0.5, Math.min(origDpr, origDpr * cfg.resScale));
                     }
                 });
             } catch (e) {}
 
-            // 2. Force low-power & disable MSAA antialiasing on WebGL context creation
+            // 2. Full Viewport & Canvas Dimension Spoofing when Headless Detached
+            // Prevents the game from ever seeing 0x0 dimensions when Android removes the WebView surface!
+            try {
+                Object.defineProperty(window, 'innerWidth', {
+                    configurable: true,
+                    get: function() {
+                        if (cfg.isBackground && cfg.headlessDetached) return spoofW;
+                        return readRealW();
+                    }
+                });
+                Object.defineProperty(window, 'innerHeight', {
+                    configurable: true,
+                    get: function() {
+                        if (cfg.isBackground && cfg.headlessDetached) return spoofH;
+                        return readRealH();
+                    }
+                });
+                Object.defineProperty(window, 'outerWidth', {
+                    configurable: true,
+                    get: function() {
+                        if (cfg.isBackground && cfg.headlessDetached) return spoofW;
+                        var w = origOuterW && origOuterW.get ? origOuterW.get.call(window) : 0;
+                        return w > 100 ? w : spoofW;
+                    }
+                });
+                Object.defineProperty(window, 'outerHeight', {
+                    configurable: true,
+                    get: function() {
+                        if (cfg.isBackground && cfg.headlessDetached) return spoofH;
+                        var h = origOuterH && origOuterH.get ? origOuterH.get.call(window) : 0;
+                        return h > 100 ? h : spoofH;
+                    }
+                });
+
+                if (origClientW && origClientW.get) {
+                    Object.defineProperty(Element.prototype, 'clientWidth', {
+                        configurable: true,
+                        get: function() {
+                            var real = origClientW.get.call(this);
+                            if (cfg.isBackground && cfg.headlessDetached && real === 0 && (this === document.documentElement || this === document.body || this.tagName === 'CANVAS')) {
+                                return spoofW;
+                            }
+                            return real;
+                        }
+                    });
+                }
+                if (origClientH && origClientH.get) {
+                    Object.defineProperty(Element.prototype, 'clientHeight', {
+                        configurable: true,
+                        get: function() {
+                            var real = origClientH.get.call(this);
+                            if (cfg.isBackground && cfg.headlessDetached && real === 0 && (this === document.documentElement || this === document.body || this.tagName === 'CANVAS')) {
+                                return spoofH;
+                            }
+                            return real;
+                        }
+                    });
+                }
+
+                var origGetRect = Element.prototype.getBoundingClientRect;
+                Element.prototype.getBoundingClientRect = function() {
+                    var rect = origGetRect.call(this);
+                    if (cfg.isBackground && cfg.headlessDetached && rect.width === 0 && rect.height === 0 && (this.tagName === 'CANVAS' || this === document.documentElement || this === document.body)) {
+                        return {
+                            x: 0, y: 0, top: 0, left: 0,
+                            right: spoofW, bottom: spoofH,
+                            width: spoofW, height: spoofH,
+                            toJSON: function() { return this; }
+                        };
+                    }
+                    return rect;
+                };
+            } catch (e) {}
+
+            // 3. Shield ResizeObserver while detached so game engine never reacts to 0x0 surface teardown
+            try {
+                if (typeof window.ResizeObserver === 'function') {
+                    var OrigResizeObserver = window.ResizeObserver;
+                    window.ResizeObserver = function(callback) {
+                        return new OrigResizeObserver(function(entries, observer) {
+                            if (cfg.isBackground && cfg.headlessDetached) return;
+                            return callback(entries, observer);
+                        });
+                    };
+                    window.ResizeObserver.prototype = OrigResizeObserver.prototype;
+                }
+            } catch (e) {}
+
+            // 4. Force low-power & no-MSAA WebGL context + shield webglcontextlost while detached
             try {
                 var origGetContext = HTMLCanvasElement.prototype.getContext;
                 HTMLCanvasElement.prototype.getContext = function(type, attrs) {
@@ -72,13 +194,23 @@ object BrowserGovernorScript {
                         patched.powerPreference = 'low-power';
                         patched.preserveDrawingBuffer = false;
                         patched.desynchronized = false;
+
+                        if (!this.__sdContextShielded) {
+                            this.__sdContextShielded = true;
+                            this.addEventListener('webglcontextlost', function(ev) {
+                                if (cfg.isBackground || cfg.headlessDetached) {
+                                    try { ev.preventDefault(); } catch (e) {}
+                                    try { ev.stopImmediatePropagation(); } catch (e) {}
+                                }
+                            }, true);
+                        }
                         return origGetContext.call(this, type, patched);
                     }
                     return origGetContext.call(this, type, attrs);
                 };
             } catch (e) {}
 
-            // 3. Anti-idle Page Visibility & Focus Spoof so background tabs never sleep
+            // 5. Anti-idle Page Visibility & Focus Spoof + Background Resize Suppression
             try {
                 var origHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
                 var origVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
@@ -117,7 +249,7 @@ object BrowserGovernorScript {
                 };
             } catch (e) {}
 
-            var blockedEvents = {
+            var blockedAlways = {
                 'visibilitychange': true,
                 'webkitvisibilitychange': true,
                 'pagehide': true,
@@ -129,8 +261,16 @@ object BrowserGovernorScript {
                 if (!target || !target.addEventListener) return;
                 var origAdd = target.addEventListener;
                 target.addEventListener = function(type, listener, options) {
-                    if (cfg.spoofVisibility && blockedEvents[String(type).toLowerCase()]) {
+                    var lower = String(type).toLowerCase();
+                    if (cfg.spoofVisibility && blockedAlways[lower]) {
                         return;
+                    }
+                    if (lower === 'resize' && typeof listener === 'function') {
+                        var wrappedResize = function(ev) {
+                            if (cfg.isBackground && cfg.headlessDetached) return;
+                            return listener.call(this, ev);
+                        };
+                        return origAdd.call(this, type, wrappedResize, options);
                     }
                     return origAdd.call(this, type, listener, options);
                 };
@@ -138,8 +278,9 @@ object BrowserGovernorScript {
             wrapAddEventListener(document);
             wrapAddEventListener(window);
 
-            // 4. Staggered Sub-1-FPS requestAnimationFrame Scheduler
-            // Spreads 6 slots evenly across the interval so CPU never hits turbo boost spikes!
+            // 6. Staggered Sub-1-FPS requestAnimationFrame Scheduler
+            // Runs at full native speed while viewing so login & gameplay feel 100% smooth;
+            // staggers background ticks across slots 1..6 so CPU never hits turbo heat spikes.
             var origRAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
             var origCAF = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : null;
             var nextRafId = 1;
@@ -175,7 +316,6 @@ object BrowserGovernorScript {
 
             function computeStaggeredDelay(intervalMs) {
                 if (intervalMs < 400) return Math.max(16, intervalMs);
-                // Deterministic slot phase offset across slots 1..6
                 var now = Date.now();
                 var phase = Math.round(((cfg.slotId - 1) / 6) * intervalMs);
                 var rem = (now - phase) % intervalMs;
@@ -186,8 +326,8 @@ object BrowserGovernorScript {
 
             window.requestAnimationFrame = function(callback) {
                 if (typeof callback !== 'function') return 0;
-                var intervalMs = Math.max(16, cfg.tickIntervalMs || 5000);
-                if (intervalMs <= 20 && origRAF && !cfg.skipDraw && !cfg.isBackground) {
+                // When user is actively viewing this tab, use native requestAnimationFrame for buttery login/UI!
+                if (!cfg.isBackground && origRAF && cfg.tickIntervalMs <= 35 && !cfg.skipDraw) {
                     var nativeId = origRAF(function(ts) {
                         delete scheduledNativeIds[nativeId];
                         recordFrame();
@@ -196,6 +336,7 @@ object BrowserGovernorScript {
                     scheduledNativeIds[nativeId] = true;
                     return nativeId;
                 }
+                var intervalMs = Math.max(16, cfg.tickIntervalMs || 5000);
                 var id = nextRafId++;
                 queuedCallbacks[id] = callback;
                 if (batchTimerId === null) {
@@ -216,7 +357,7 @@ object BrowserGovernorScript {
                 }
             };
 
-            // 5. Background JS Timer Coalescer (cuts CPU spin without touching >=250ms network heartbeats)
+            // 7. Background JS Timer Coalescer (only active when tab is in background)
             try {
                 window.setInterval = function(fn, delay) {
                     var d = Number(delay) || 0;
@@ -234,7 +375,6 @@ object BrowserGovernorScript {
                 window.setTimeout = function(fn, delay) {
                     var d = Number(delay) || 0;
                     var effectiveDelay = d;
-                    // Preserve 0ms micro-yields and >=150ms heartbeats; throttle rapid 1..149ms polling loops
                     if (cfg.isBackground && cfg.coalesceTimers && d >= 10 && d < 150) {
                         effectiveDelay = Math.max(d, 400);
                     }
@@ -246,7 +386,7 @@ object BrowserGovernorScript {
                 };
             } catch (e) {}
 
-            // 6. Full WebGL GPU Pipeline Freeze on Background Tabs
+            // 8. Full WebGL GPU Pipeline Freeze on Background Tabs
             function patchWebGlProto(proto) {
                 if (!proto || proto.__sdPatched) return;
                 proto.__sdPatched = true;
@@ -268,7 +408,7 @@ object BrowserGovernorScript {
                     var orig = proto[name];
                     if (typeof orig === 'function') {
                         proto[name] = function() {
-                            if (cfg.skipDraw) return;
+                            if (cfg.isBackground && cfg.skipDraw) return;
                             return orig.apply(this, arguments);
                         };
                     }
@@ -279,7 +419,7 @@ object BrowserGovernorScript {
                 if (window.WebGL2RenderingContext) patchWebGlProto(window.WebGL2RenderingContext.prototype);
             } catch (e) {}
 
-            // 7. CSS Animation & Transition Freeze on Background Tabs
+            // 9. CSS Animation & Transition Freeze on Background Tabs
             function syncCssFreeze() {
                 try {
                     var styleId = '__sd_css_freeze';
@@ -296,7 +436,7 @@ object BrowserGovernorScript {
                 } catch (e) {}
             }
 
-            // 8. Audio Silencer
+            // 10. Audio Silencer
             var audioContexts = [];
             var OrigAudioCtx = window.AudioContext || window.webkitAudioContext;
             if (OrigAudioCtx) {
@@ -333,27 +473,30 @@ object BrowserGovernorScript {
                 } catch (e) {}
             }
 
-            // 9. Live runtime reconfiguration without reloading or dropping sockets
+            // 11. Live runtime reconfiguration (entering headless detach OR waking up seamlessly)
             window.__sessionDeckUpdateConfig = function(
                 tickIntervalMs,
                 resScale,
                 skipDraw,
                 isBackground,
-                microViewport,
+                headlessDetached,
                 coalesceTimers,
                 muted,
                 spoofVisibility
             ) {
-                var needsResize = (Math.abs(cfg.resScale - resScale) > 0.02) ||
-                    (cfg.isBackground !== !!isBackground) ||
-                    (cfg.microViewport !== !!microViewport);
+                // Capture real viewport before going background/detached
+                if (!cfg.isBackground && isBackground) {
+                    snapshotViewportIfReal();
+                }
+
+                var wakingUp = cfg.isBackground && !isBackground;
                 var tickFaster = tickIntervalMs < cfg.tickIntervalMs;
 
                 cfg.tickIntervalMs = tickIntervalMs;
                 cfg.resScale = resScale;
                 cfg.skipDraw = !!skipDraw;
                 cfg.isBackground = !!isBackground;
-                cfg.microViewport = !!microViewport;
+                cfg.headlessDetached = !!headlessDetached;
                 cfg.coalesceTimers = !!coalesceTimers;
                 cfg.muted = !!muted;
                 cfg.spoofVisibility = !!spoofVisibility;
@@ -361,27 +504,27 @@ object BrowserGovernorScript {
                 applyMuteToMedia();
                 syncCssFreeze();
 
-                // If user just opened this tab (faster tick), wake up any waiting slow batch immediately!
-                if (tickFaster && batchTimerId !== null) {
+                // When waking a detached tab into Viewer, immediately fire any pending frame & trigger clean repaint!
+                if ((wakingUp || tickFaster) && batchTimerId !== null) {
                     nativeClearTimeout(batchTimerId);
                     batchTimerId = nativeSetTimeout(flushRafBatch, 16);
                 }
 
-                if (needsResize) {
+                if (wakingUp) {
                     nativeSetTimeout(function() {
+                        snapshotViewportIfReal();
                         try { window.dispatchEvent(new Event('resize')); } catch (e) {}
-                    }, 60);
+                    }, 100);
                 }
             };
 
-            // 10. Low-overhead native heartbeat reporter (every 4s using nativeSetInterval)
+            // 12. Native heartbeat telemetry reporter (every 4s)
             nativeSetInterval(function() {
                 var now = Date.now();
                 var cutoff = now - 10000;
                 while (frameTimestamps.length > 0 && frameTimestamps[0] < cutoff) {
                     frameTimestamps.shift();
                 }
-                // Tenths of FPS over rolling 10s window (e.g. 2 frames in 10s => 0.2 FPS => value 2)
                 var fpsX10 = frameTimestamps.length;
                 applyMuteToMedia();
                 syncCssFreeze();
@@ -403,10 +546,10 @@ object BrowserGovernorScript {
         resolutionScale: Float,
         skipDraw: Boolean,
         isBackground: Boolean,
-        microViewport: Boolean,
+        headlessDetached: Boolean,
         coalesceTimers: Boolean,
         muted: Boolean,
         spoofVisibility: Boolean
     ): String =
-        "if(window.__sessionDeckUpdateConfig){window.__sessionDeckUpdateConfig($tickIntervalMs,$resolutionScale,$skipDraw,$isBackground,$microViewport,$coalesceTimers,$muted,$spoofVisibility);}"
+        "if(window.__sessionDeckUpdateConfig){window.__sessionDeckUpdateConfig($tickIntervalMs,$resolutionScale,$skipDraw,$isBackground,$headlessDetached,$coalesceTimers,$muted,$spoofVisibility);}"
 }

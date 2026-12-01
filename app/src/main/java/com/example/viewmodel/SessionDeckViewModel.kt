@@ -62,8 +62,8 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
                 val stageToast = if (stage > prevStage && stage >= 1) {
                     val tempStr = "%.1f".format(snap.telemetry.batteryTempCelsius)
                     when (stage) {
-                        1 -> "Thermal Guard Stage 1 ($tempStr°C): Deep Freeze 0.2 FPS + 64px engaged"
-                        2 -> "Thermal Guard Stage 2 ($tempStr°C): Arctic Pulse 0.1 FPS engaged"
+                        1 -> "Thermal Guard Stage 1 ($tempStr°C): Deep Freeze 0.2 FPS + Headless Detach"
+                        2 -> "Thermal Guard Stage 2 ($tempStr°C): Arctic Pulse 0.1 FPS + Headless Detach"
                         else -> "Thermal Guard Stage 3 ($tempStr°C): Emergency cooling engaged"
                     }
                 } else {
@@ -241,7 +241,7 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
             backgroundTickIntervalMs = preset.tickIntervalMs,
             resolutionScale = preset.resolutionScale,
             skipBackgroundWebGlDraw = preset.skipBackgroundDraw,
-            microViewportBackground = preset.microViewportBackground,
+            headlessDetachBackground = preset.headlessDetachBackground,
             coalesceBackgroundTimers = preset.coalesceTimers,
             boostViewedTab = preset.boostViewedTabDefault
         )
@@ -298,8 +298,8 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
     /**
      * Hysteresis-backed 3-Stage Progressive Thermal Governor:
      * - Stage 0 (Cool): < target (exits stage 1 once cooled 1.0°C below target)
-     * - Stage 1 (Warm): >= target or OS thermal MODERATE -> forces Deep Freeze (0.2 FPS + 64px + GPU/timer freeze)
-     * - Stage 2 (Hot): >= target + 2.0°C or OS thermal SEVERE -> forces Arctic Pulse (0.1 FPS + no active boost)
+     * - Stage 1 (Warm): >= target or OS thermal MODERATE -> forces Deep Freeze (0.2 FPS + Headless Detach + GPU/timer freeze)
+     * - Stage 2 (Hot): >= target + 2.0°C or OS thermal SEVERE -> forces Arctic Pulse (0.1 FPS + Headless Detach)
      * - Stage 3 (Critical): >= target + 3.5°C AND opt-in thermalAutoShedSlots -> pauses highest-numbered slots until cooled
      */
     private fun evaluateThermalStage(
@@ -329,21 +329,19 @@ class SessionDeckViewModel(application: Application) : AndroidViewModel(applicat
     ): PerformanceConfig = when (stage) {
         1 -> base.copy(
             backgroundTickIntervalMs = maxOf(base.backgroundTickIntervalMs, PowerPreset.DEEP_FREEZE.tickIntervalMs),
-            resolutionScale = minOf(base.resolutionScale, 0.35f),
+            resolutionScale = minOf(base.resolutionScale, 0.50f),
             skipBackgroundWebGlDraw = true,
-            microViewportBackground = true,
+            headlessDetachBackground = true,
             coalesceBackgroundTimers = true,
-            muteAllAudio = true,
-            boostViewedTab = false
+            muteAllAudio = true
         )
         2, 3 -> base.copy(
             backgroundTickIntervalMs = maxOf(base.backgroundTickIntervalMs, PowerPreset.ARCTIC_PULSE.tickIntervalMs),
-            resolutionScale = 0.35f,
+            resolutionScale = 0.50f,
             skipBackgroundWebGlDraw = true,
-            microViewportBackground = true,
+            headlessDetachBackground = true,
             coalesceBackgroundTimers = true,
-            muteAllAudio = true,
-            boostViewedTab = false
+            muteAllAudio = true
         )
         else -> base
     }

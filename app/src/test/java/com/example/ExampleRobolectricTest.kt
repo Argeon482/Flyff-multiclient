@@ -32,23 +32,25 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `governor script contains deep cooling hooks and sub-1-fps tick interval`() {
+  fun `governor script contains headless viewport spoof and webgl context shield`() {
     val script = BrowserGovernorScript.buildDocumentStartScript(
       slotIndex = 3,
       tickIntervalMs = 5_000L,
-      resolutionScale = 0.35f,
+      resolutionScale = 0.65f,
       skipDraw = true,
       isBackground = true,
-      microViewport = true,
+      headlessDetached = true,
       coalesceTimers = true,
       muted = true,
-      spoofVisibility = true
+      spoofVisibility = true,
+      fallbackViewportWidth = 412,
+      fallbackViewportHeight = 892
     )
     assertTrue(script.contains("slotId: 3"))
     assertTrue(script.contains("tickIntervalMs: 5000"))
-    assertTrue(script.contains("powerPreference = 'low-power'"))
-    assertTrue(script.contains("blitFramebuffer"))
-    assertTrue(script.contains("__sd_css_freeze"))
+    assertTrue(script.contains("webglcontextlost"))
+    assertTrue(script.contains("ResizeObserver"))
+    assertTrue(script.contains("innerWidth"))
     assertEquals("0.2 FPS", formatTickRate(5_000L))
     assertEquals("0.1 FPS", formatTickRate(10_000L))
   }

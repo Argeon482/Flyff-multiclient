@@ -562,15 +562,14 @@ private fun SessionSlotCard(
                             runtime.status == SlotStatus.IDLE -> stringResource(R.string.slot_state_idle)
                             runtime.status == SlotStatus.LOADING -> "${stringResource(R.string.slot_state_loading)} ${runtime.loadProgress}%"
                             runtime.status == SlotStatus.ACTIVE -> when {
-                                runtime.isMicroViewport && runtime.isSkippingDraw -> "64px • GPU Frozen"
-                                runtime.isSkippingDraw -> "Online • GPU Frozen"
-                                runtime.isMicroViewport -> "Online • 64px"
+                                runtime.isHeadlessDetached -> "Detached • Zero GPU"
+                                runtime.isSkippingDraw -> "Attached • GPU Frozen"
                                 else -> stringResource(R.string.slot_state_active)
                             }
                             else -> runtime.errorMessage ?: stringResource(R.string.slot_state_error)
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = accentColor,
+                        color = if (runtime.isHeadlessDetached && runtime.status == SlotStatus.ACTIVE) CyanSecondary else accentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -592,7 +591,10 @@ private fun SessionSlotCard(
                     ) {
                         Text(
                             text = if (isRunning) {
-                                if (runtime.measuredFpsX10 > 0) {
+                                val hbAgeSec = runtime.lastHeartbeatMs?.let { ((nowMs - it) / 1000L).coerceAtLeast(0L) }
+                                if (runtime.isHeadlessDetached && hbAgeSec != null) {
+                                    "Live ${hbAgeSec}s ago"
+                                } else if (runtime.measuredFpsX10 > 0) {
                                     formatMeasuredFps(runtime.measuredFpsX10)
                                 } else {
                                     formatTickRate(runtime.targetTickIntervalMs)

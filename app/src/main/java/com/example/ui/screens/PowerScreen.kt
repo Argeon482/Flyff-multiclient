@@ -184,7 +184,7 @@ fun PowerScreen(
                                     color = if (uiState.thermalStage > 0) tempColor else MintPrimary
                                 )
                                 Text(
-                                    text = "Active Rate: ${formatTickRate(uiState.effectiveTickIntervalMs)}",
+                                    text = "${uiState.detachedCount} Detached • ${formatTickRate(uiState.effectiveTickIntervalMs)}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = CyanSecondary
                                 )
@@ -387,12 +387,12 @@ fun PowerScreen(
 
                             PowerToggleRow(
                                 icon = Icons.Rounded.AspectRatio,
-                                title = stringResource(R.string.power_micro_viewport_title),
-                                subtitle = stringResource(R.string.power_micro_viewport_desc),
-                                checked = perf.microViewportBackground,
-                                testTag = "toggle_micro_viewport",
+                                title = stringResource(R.string.power_headless_detach_title),
+                                subtitle = stringResource(R.string.power_headless_detach_desc),
+                                checked = perf.headlessDetachBackground,
+                                testTag = "toggle_headless_detach",
                                 onCheckedChange = { checked ->
-                                    onUpdatePerformance { it.copy(microViewportBackground = checked) }
+                                    onUpdatePerformance { it.copy(headlessDetachBackground = checked) }
                                 }
                             )
 

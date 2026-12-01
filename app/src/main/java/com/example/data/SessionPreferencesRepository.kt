@@ -19,11 +19,11 @@ private val Context.sessionDeckDataStore: DataStore<Preferences> by preferencesD
 class SessionPreferencesRepository(private val context: Context) {
 
     private object Keys {
-        val PRESET = stringPreferencesKey("power_preset_v2")
+        val PRESET = stringPreferencesKey("power_preset_v3")
         val BG_TICK_MS = longPreferencesKey("bg_tick_interval_ms")
-        val RES_SCALE = floatPreferencesKey("res_scale")
+        val RES_SCALE = floatPreferencesKey("res_scale_v3")
         val SKIP_BG_DRAW = booleanPreferencesKey("skip_bg_draw")
-        val MICRO_VIEWPORT = booleanPreferencesKey("micro_viewport_bg")
+        val HEADLESS_DETACH = booleanPreferencesKey("headless_detach_bg")
         val COALESCE_TIMERS = booleanPreferencesKey("coalesce_bg_timers")
         val BLOCK_AUDIO = booleanPreferencesKey("block_audio_downloads")
         val BOOST_VIEWED = booleanPreferencesKey("boost_viewed")
@@ -50,7 +50,7 @@ class SessionPreferencesRepository(private val context: Context) {
                 backgroundTickIntervalMs = prefs[Keys.BG_TICK_MS] ?: preset.tickIntervalMs,
                 resolutionScale = prefs[Keys.RES_SCALE] ?: preset.resolutionScale,
                 skipBackgroundWebGlDraw = prefs[Keys.SKIP_BG_DRAW] ?: preset.skipBackgroundDraw,
-                microViewportBackground = prefs[Keys.MICRO_VIEWPORT] ?: preset.microViewportBackground,
+                headlessDetachBackground = prefs[Keys.HEADLESS_DETACH] ?: preset.headlessDetachBackground,
                 coalesceBackgroundTimers = prefs[Keys.COALESCE_TIMERS] ?: preset.coalesceTimers,
                 blockAudioDownloads = prefs[Keys.BLOCK_AUDIO] ?: true,
                 boostViewedTab = prefs[Keys.BOOST_VIEWED] ?: preset.boostViewedTabDefault,
@@ -84,7 +84,7 @@ class SessionPreferencesRepository(private val context: Context) {
             prefs[Keys.BG_TICK_MS] = config.backgroundTickIntervalMs
             prefs[Keys.RES_SCALE] = config.resolutionScale
             prefs[Keys.SKIP_BG_DRAW] = config.skipBackgroundWebGlDraw
-            prefs[Keys.MICRO_VIEWPORT] = config.microViewportBackground
+            prefs[Keys.HEADLESS_DETACH] = config.headlessDetachBackground
             prefs[Keys.COALESCE_TIMERS] = config.coalesceBackgroundTimers
             prefs[Keys.BLOCK_AUDIO] = config.blockAudioDownloads
             prefs[Keys.BOOST_VIEWED] = config.boostViewedTab
