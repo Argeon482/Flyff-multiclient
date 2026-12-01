@@ -19,13 +19,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VolumeOff
@@ -44,7 +49,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -54,11 +58,23 @@ import com.example.R
 import com.example.data.PerformanceConfig
 import com.example.data.PowerPreset
 import com.example.data.SessionDeckUiState
+import com.example.data.formatTickRate
 import com.example.ui.theme.AmberTertiary
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanSecondary
 import com.example.ui.theme.MintPrimary
 import kotlin.math.roundToInt
+
+private val TICK_RATE_OPTIONS = listOf(
+    10_000L to "0.1 FPS (10s)",
+    5_000L to "0.2 FPS (5s)",
+    2_000L to "0.5 FPS (2s)",
+    1_000L to "1 FPS",
+    500L to "2 FPS",
+    200L to "5 FPS",
+    67L to "15 FPS",
+    16L to "60 FPS"
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -74,8 +90,8 @@ fun PowerScreen(
     val perf = uiState.performance
     val telemetry = uiState.telemetry
     val tempColor = when {
-        telemetry.batteryTempCelsius >= 42f -> CoralError
-        telemetry.batteryTempCelsius >= 38f -> AmberTertiary
+        telemetry.batteryTempCelsius >= perf.thermalTargetCelsius + 2f -> CoralError
+        telemetry.batteryTempCelsius >= perf.thermalTargetCelsius -> AmberTertiary
         else -> MintPrimary
     }
     val tempProgress = ((telemetry.batteryTempCelsius - 22f) / 26f).coerceIn(0.05f, 1f)
@@ -103,7 +119,7 @@ fun PowerScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
 
-                    // 1. Real Device Thermal & Battery Telemetry Card
+                    // 1. Live Thermal & Battery Telemetry Card
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -138,7 +154,7 @@ fun PowerScreen(
                                     color = tempColor.copy(alpha = 0.16f)
                                 ) {
                                     Text(
-                                        text = "${"%.1f".format(telemetry.batteryTempCelsius)}°C • ${telemetry.thermalLabel}",
+                                        text = "${"%.1f".format(telemetry.batteryTempCelsius)}°C ${telemetry.thermalTrend.arrow} ${telemetry.thermalTrend.label}",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = tempColor,
@@ -156,6 +172,23 @@ fun PowerScreen(
                                     .height(7.dp)
                                     .clip(RoundedCornerShape(4.dp))
                             )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Governor: ${uiState.thermalStageLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (uiState.thermalStage > 0) tempColor else MintPrimary
+                                )
+                                Text(
+                                    text = "Active Rate: ${formatTickRate(uiState.effectiveTickIntervalMs)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CyanSecondary
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -185,7 +218,7 @@ fun PowerScreen(
                         }
                     }
 
-                    // 2. Power Presets Section
+                    // 2. Power Presets Section (Arctic Pulse -> Interactive)
                     Text(
                         text = stringResource(R.string.power_preset_section),
                         style = MaterialTheme.typography.titleMedium,
@@ -266,7 +299,7 @@ fun PowerScreen(
                         }
                     }
 
-                    // 3. Fine-Tune Browser Throttling Controls
+                    // 3. Deep Cooling & Browser Throttling Controls
                     Text(
                         text = stringResource(R.string.power_fine_tune_section),
                         style = MaterialTheme.typography.titleMedium,
@@ -283,34 +316,39 @@ fun PowerScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            // FPS Cap chips
+                            // Sub-1-FPS Staggered Tick Rate Chips
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.power_fps_cap_label),
+                                        text = stringResource(R.string.power_tick_rate_label),
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                     Text(
-                                        text = "${perf.backgroundFpsCap} FPS",
+                                        text = formatTickRate(perf.backgroundTickIntervalMs),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = CyanSecondary
                                     )
                                 }
+                                Text(
+                                    text = stringResource(R.string.power_tick_rate_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    listOf(1, 2, 5, 10, 15, 30, 60).forEach { fps ->
+                                    TICK_RATE_OPTIONS.forEach { (intervalMs, label) ->
                                         FilterChip(
-                                            selected = perf.backgroundFpsCap == fps,
+                                            selected = perf.backgroundTickIntervalMs == intervalMs,
                                             onClick = {
-                                                onUpdatePerformance { it.copy(backgroundFpsCap = fps) }
+                                                onUpdatePerformance { it.copy(backgroundTickIntervalMs = intervalMs) }
                                             },
-                                            label = { Text("${fps} FPS") },
-                                            modifier = Modifier.testTag("fps_chip_$fps")
+                                            label = { Text(label) },
+                                            modifier = Modifier.testTag("tick_chip_$intervalMs")
                                         )
                                     }
                                 }
@@ -348,6 +386,17 @@ fun PowerScreen(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             PowerToggleRow(
+                                icon = Icons.Rounded.AspectRatio,
+                                title = stringResource(R.string.power_micro_viewport_title),
+                                subtitle = stringResource(R.string.power_micro_viewport_desc),
+                                checked = perf.microViewportBackground,
+                                testTag = "toggle_micro_viewport",
+                                onCheckedChange = { checked ->
+                                    onUpdatePerformance { it.copy(microViewportBackground = checked) }
+                                }
+                            )
+
+                            PowerToggleRow(
                                 icon = Icons.Rounded.Memory,
                                 title = stringResource(R.string.power_skip_bg_draw_title),
                                 subtitle = stringResource(R.string.power_skip_bg_draw_desc),
@@ -355,6 +404,28 @@ fun PowerScreen(
                                 testTag = "toggle_skip_bg_draw",
                                 onCheckedChange = { checked ->
                                     onUpdatePerformance { it.copy(skipBackgroundWebGlDraw = checked) }
+                                }
+                            )
+
+                            PowerToggleRow(
+                                icon = Icons.Rounded.Speed,
+                                title = stringResource(R.string.power_coalesce_timers_title),
+                                subtitle = stringResource(R.string.power_coalesce_timers_desc),
+                                checked = perf.coalesceBackgroundTimers,
+                                testTag = "toggle_coalesce_timers",
+                                onCheckedChange = { checked ->
+                                    onUpdatePerformance { it.copy(coalesceBackgroundTimers = checked) }
+                                }
+                            )
+
+                            PowerToggleRow(
+                                icon = Icons.Rounded.MusicOff,
+                                title = stringResource(R.string.power_block_audio_title),
+                                subtitle = stringResource(R.string.power_block_audio_desc),
+                                checked = perf.blockAudioDownloads,
+                                testTag = "toggle_block_audio",
+                                onCheckedChange = { checked ->
+                                    onUpdatePerformance { it.copy(blockAudioDownloads = checked) }
                                 }
                             )
 
@@ -390,9 +461,28 @@ fun PowerScreen(
                                     onUpdatePerformance { it.copy(spoofVisibility = checked) }
                                 }
                             )
+                        }
+                    }
 
+                    // 4. Progressive 3-Stage Auto Thermal Governor
+                    Text(
+                        text = stringResource(R.string.power_thermal_section),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
                             PowerToggleRow(
-                                icon = Icons.Rounded.Thermostat,
+                                icon = Icons.Rounded.AcUnit,
                                 title = stringResource(R.string.power_thermal_guard_title),
                                 subtitle = stringResource(R.string.power_thermal_guard_desc),
                                 checked = perf.autoThermalGuard,
@@ -401,10 +491,58 @@ fun PowerScreen(
                                     onUpdatePerformance { it.copy(autoThermalGuard = checked) }
                                 }
                             )
+
+                            if (perf.autoThermalGuard) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.power_thermal_ceiling_label),
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = "${"%.1f".format(perf.thermalTargetCelsius)}°C",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = AmberTertiary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Slider(
+                                        value = perf.thermalTargetCelsius,
+                                        onValueChange = { raw ->
+                                            val snapped = ((raw * 2).roundToInt() / 2f).coerceIn(35.0f, 43.0f)
+                                            onUpdatePerformance { it.copy(thermalTargetCelsius = snapped) }
+                                        },
+                                        valueRange = 35.0f..43.0f,
+                                        steps = 15,
+                                        modifier = Modifier.testTag("thermal_ceiling_slider")
+                                    )
+                                    Text(
+                                        text = "Stage 1 (${"%.1f".format(perf.thermalTargetCelsius)}°C): Deep Freeze • Stage 2 (${"%.1f".format(perf.thermalTargetCelsius + 2f)}°C): Arctic Pulse",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                PowerToggleRow(
+                                    icon = Icons.Rounded.PauseCircleOutline,
+                                    title = stringResource(R.string.power_thermal_shed_title),
+                                    subtitle = stringResource(R.string.power_thermal_shed_desc),
+                                    checked = perf.thermalAutoShedSlots,
+                                    testTag = "toggle_thermal_shed",
+                                    onCheckedChange = { checked ->
+                                        onUpdatePerformance { it.copy(thermalAutoShedSlots = checked) }
+                                    }
+                                )
+                            }
                         }
                     }
 
-                    // 4. Background Keep-Alive & OLED Saver Section
+                    // 5. Background Keep-Alive & OLED Saver Section
                     Text(
                         text = stringResource(R.string.power_background_section),
                         style = MaterialTheme.typography.titleMedium,

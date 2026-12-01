@@ -9,70 +9,143 @@ enum class AppTab {
     POWER
 }
 
+enum class ThermalTrend(val arrow: String, val label: String) {
+    COOLING("↓", "Cooling"),
+    STEADY("→", "Steady"),
+    HEATING("↑", "Heating")
+}
+
 enum class PowerPreset(
     val displayName: String,
     val shortBadge: String,
-    val fpsCap: Int,
+    val tickIntervalMs: Long,
     val resolutionScale: Float,
     val skipBackgroundDraw: Boolean,
+    val microViewportBackground: Boolean,
+    val coalesceTimers: Boolean,
+    val boostViewedTabDefault: Boolean,
     val description: String
 ) {
-    ULTRA_ECO(
-        displayName = "Ultra Eco",
-        shortBadge = "1 FPS • 0.35x",
-        fpsCap = 1,
+    ARCTIC_PULSE(
+        displayName = "Arctic Pulse",
+        shortBadge = "0.1 FPS (10s) • 64px",
+        tickIntervalMs = 10_000L,
         resolutionScale = 0.35f,
         skipBackgroundDraw = true,
-        description = "Minimum heat & battery drain. Keeps game ticks & sockets alive at 1 FPS."
+        microViewportBackground = true,
+        coalesceTimers = true,
+        boostViewedTabDefault = false,
+        description = "Maximum cooling. 1 staggered tick every 10s, 64px hidden tabs, full GPU & CSS freeze."
+    ),
+    DEEP_FREEZE(
+        displayName = "Deep Freeze",
+        shortBadge = "0.2 FPS (5s) • 64px",
+        tickIntervalMs = 5_000L,
+        resolutionScale = 0.35f,
+        skipBackgroundDraw = true,
+        microViewportBackground = true,
+        coalesceTimers = true,
+        boostViewedTabDefault = true,
+        description = "Recommended for 6 AFK accounts. 1 tick every 5s, 64px background shrink, full WebGL freeze."
+    ),
+    ULTRA_ECO(
+        displayName = "Ultra Eco",
+        shortBadge = "0.5 FPS (2s) • 64px",
+        tickIntervalMs = 2_000L,
+        resolutionScale = 0.40f,
+        skipBackgroundDraw = true,
+        microViewportBackground = true,
+        coalesceTimers = true,
+        boostViewedTabDefault = true,
+        description = "Very cool 2-second ticks with 64px hidden tabs and timer throttling."
     ),
     ECO(
         displayName = "Eco AFK",
-        shortBadge = "2 FPS • 0.50x",
-        fpsCap = 2,
+        shortBadge = "1 FPS • 0.50x",
+        tickIntervalMs = 1_000L,
         resolutionScale = 0.50f,
         skipBackgroundDraw = true,
-        description = "Recommended for 6 AFK accounts. Ultra-cool with smooth reconnects."
+        microViewportBackground = true,
+        coalesceTimers = false,
+        boostViewedTabDefault = true,
+        description = "1 FPS heartbeat with frozen background GPU rendering."
     ),
     LOW(
         displayName = "Low Power",
         shortBadge = "5 FPS • 0.65x",
-        fpsCap = 5,
+        tickIntervalMs = 200L,
         resolutionScale = 0.65f,
         skipBackgroundDraw = false,
-        description = "Light background visuals with strong GPU & CPU savings."
+        microViewportBackground = false,
+        coalesceTimers = false,
+        boostViewedTabDefault = true,
+        description = "Light visuals with moderate CPU and GPU savings."
     ),
     BALANCED(
         displayName = "Balanced",
         shortBadge = "15 FPS • 0.80x",
-        fpsCap = 15,
+        tickIntervalMs = 67L,
         resolutionScale = 0.80f,
         skipBackgroundDraw = false,
+        microViewportBackground = false,
+        coalesceTimers = false,
+        boostViewedTabDefault = true,
         description = "Responsive enough for quick shop checks and buff refreshes."
     ),
     INTERACTIVE(
         displayName = "Interactive",
         shortBadge = "60 FPS • 1.0x",
-        fpsCap = 60,
+        tickIntervalMs = 16L,
         resolutionScale = 1.0f,
         skipBackgroundDraw = false,
+        microViewportBackground = false,
+        coalesceTimers = false,
+        boostViewedTabDefault = true,
         description = "Full speed for initial sign-in, positioning, and active play."
     );
 
     companion object {
         fun fromName(name: String?): PowerPreset =
-            entries.firstOrNull { it.name == name } ?: ECO
+            entries.firstOrNull { it.name == name } ?: DEEP_FREEZE
+    }
+}
+
+fun formatTickRate(intervalMs: Long): String = when {
+    intervalMs >= 9_500L -> "0.1 FPS"
+    intervalMs >= 4_500L -> "0.2 FPS"
+    intervalMs >= 1_800L -> "0.5 FPS"
+    intervalMs >= 900L -> "1 FPS"
+    intervalMs >= 450L -> "2 FPS"
+    intervalMs >= 180L -> "5 FPS"
+    intervalMs >= 90L -> "10 FPS"
+    intervalMs >= 55L -> "15 FPS"
+    intervalMs >= 28L -> "30 FPS"
+    else -> "60 FPS"
+}
+
+fun formatMeasuredFps(fpsX10: Int): String {
+    if (fpsX10 <= 0) return "0.0 FPS"
+    return if (fpsX10 < 10) {
+        "0.${fpsX10} FPS"
+    } else {
+        "${fpsX10 / 10} FPS"
     }
 }
 
 data class PerformanceConfig(
-    val preset: PowerPreset = PowerPreset.ECO,
-    val backgroundFpsCap: Int = PowerPreset.ECO.fpsCap,
-    val resolutionScale: Float = PowerPreset.ECO.resolutionScale,
-    val skipBackgroundWebGlDraw: Boolean = PowerPreset.ECO.skipBackgroundDraw,
+    val preset: PowerPreset = PowerPreset.DEEP_FREEZE,
+    val backgroundTickIntervalMs: Long = PowerPreset.DEEP_FREEZE.tickIntervalMs,
+    val resolutionScale: Float = PowerPreset.DEEP_FREEZE.resolutionScale,
+    val skipBackgroundWebGlDraw: Boolean = PowerPreset.DEEP_FREEZE.skipBackgroundDraw,
+    val microViewportBackground: Boolean = PowerPreset.DEEP_FREEZE.microViewportBackground,
+    val coalesceBackgroundTimers: Boolean = PowerPreset.DEEP_FREEZE.coalesceTimers,
+    val blockAudioDownloads: Boolean = true,
     val boostViewedTab: Boolean = true,
     val muteAllAudio: Boolean = true,
     val spoofVisibility: Boolean = true,
     val autoThermalGuard: Boolean = true,
+    val thermalTargetCelsius: Float = 38.0f,
+    val thermalAutoShedSlots: Boolean = false,
     val keepScreenAwake: Boolean = true,
     val foregroundGuardEnabled: Boolean = true,
     val useDarkTheme: Boolean = true
@@ -102,13 +175,15 @@ data class SlotRuntimeState(
     val pageTitle: String = "",
     val currentUrl: String = DEFAULT_GAME_URL,
     val loadProgress: Int = 0,
-    val measuredFps: Int = 0,
+    val measuredFpsX10: Int = 0,
     val isUsingIsolatedProfile: Boolean = true,
     val profileName: String = "slot_$slotIndex",
     val startedAtMs: Long? = null,
     val lastHeartbeatMs: Long? = null,
-    val targetFpsApplied: Int = PowerPreset.ECO.fpsCap,
+    val targetTickIntervalMs: Long = PowerPreset.DEEP_FREEZE.tickIntervalMs,
     val isSkippingDraw: Boolean = false,
+    val isMicroViewport: Boolean = false,
+    val isThermalPaused: Boolean = false,
     val errorMessage: String? = null,
     val canGoBack: Boolean = false
 )
@@ -119,6 +194,7 @@ data class DeviceTelemetry(
     val isCharging: Boolean = false,
     val thermalLabel: String = "Nominal",
     val thermalSeverity: Int = 0,
+    val thermalTrend: ThermalTrend = ThermalTrend.STEADY,
     val webViewVersion: String = "System WebView",
     val multiProfileSupported: Boolean = true
 )
@@ -129,10 +205,12 @@ data class SessionDeckUiState(
     val slotConfigs: List<SlotConfig> = defaultSlotConfigs(),
     val slotStates: Map<Int, SlotRuntimeState> = defaultSlotStates(),
     val performance: PerformanceConfig = PerformanceConfig(),
+    val effectiveTickIntervalMs: Long = PerformanceConfig().backgroundTickIntervalMs,
     val telemetry: DeviceTelemetry = DeviceTelemetry(),
     val isStealthMode: Boolean = false,
     val isForegroundServiceRunning: Boolean = false,
-    val thermalGuardTriggered: Boolean = false,
+    val thermalStage: Int = 0,
+    val thermalPausedSlots: Set<Int> = emptySet(),
     val editingSlotIndex: Int? = null,
     val clearingCookiesSlotIndex: Int? = null,
     val nowMs: Long = System.currentTimeMillis(),
@@ -141,6 +219,14 @@ data class SessionDeckUiState(
     val onlineCount: Int
         get() = slotStates.values.count {
             it.status == SlotStatus.ACTIVE || it.status == SlotStatus.LOADING
+        }
+
+    val thermalStageLabel: String
+        get() = when (thermalStage) {
+            1 -> "Stage 1: Deep Freeze"
+            2 -> "Stage 2: Arctic Pulse"
+            3 -> "Stage 3: Slot Shedding"
+            else -> "Cool"
         }
 }
 

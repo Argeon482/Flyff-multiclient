@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -15,11 +16,13 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.webkit.ProfileStore
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.data.PerformanceConfig
@@ -31,9 +34,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.ByteArrayInputStream
 
 private const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+private const val MICRO_VIEWPORT_PX = 64
+
+private val BLOCKED_AUDIO_EXTENSIONS = listOf(
+    ".mp3", ".ogg", ".wav", ".m4a", ".flac", ".aac"
+)
 
 class WebViewSessionPool(
     context: Context
@@ -42,6 +52,7 @@ class WebViewSessionPool(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val webViews = mutableMapOf<Int, WebView>()
     private val lastSlotConfigs = mutableMapOf<Int, SlotConfig>()
+    @Volatile
     private var currentPerformance = PerformanceConfig()
     private var viewedSlotIndex: Int? = null
 
@@ -61,11 +72,11 @@ class WebViewSessionPool(
 
     /**
      * Persistent container keeping all active WebViews attached and View.VISIBLE so Chromium
-     * does not suspend timers/WebSockets when switching tabs. An opaque backdrop separates
-     * background WebViews (z=0f) from the single active viewed WebView (z=10f).
+     * does not suspend WebSockets when switching tabs. Hidden background WebViews are shrunk
+     * to 64x64px micro-viewports behind an opaque backdrop to slash VRAM & compositor heat.
      */
     val hostContainer: FrameLayout = object : FrameLayout(appContext) {
-        override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
+        override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
             if (viewedSlotIndex == null) return false
             return super.dispatchTouchEvent(ev)
         }
@@ -99,19 +110,23 @@ class WebViewSessionPool(
             val existing = webViews[slotConfig.slotIndex]
             if (existing != null) {
                 applySlotPerformance(slotConfig.slotIndex, slotConfig, performance)
-                updateVisibilityHierarchy()
+                updateVisibilityAndSizing()
                 return@post
             }
 
             val created = createIsolatedWebView(slotConfig, performance)
             webViews[slotConfig.slotIndex] = created
-            hostContainer.addView(
-                created,
+            val isViewed = slotConfig.slotIndex == viewedSlotIndex
+            val useMicro = !isViewed && performance.microViewportBackground
+            val lp = if (useMicro) {
+                FrameLayout.LayoutParams(MICRO_VIEWPORT_PX, MICRO_VIEWPORT_PX)
+            } else {
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
-            )
+            }
+            hostContainer.addView(created, lp)
             updateSlotState(slotConfig.slotIndex) {
                 it.copy(
                     status = SlotStatus.LOADING,
@@ -120,15 +135,17 @@ class WebViewSessionPool(
                     startedAtMs = System.currentTimeMillis(),
                     errorMessage = null,
                     isUsingIsolatedProfile = isMultiProfileSupported,
-                    profileName = slotConfig.profileName
+                    profileName = slotConfig.profileName,
+                    isMicroViewport = useMicro,
+                    isThermalPaused = false
                 )
             }
-            updateVisibilityHierarchy()
+            updateVisibilityAndSizing()
             created.loadUrl(slotConfig.url)
         }
     }
 
-    fun stopSlot(slotIndex: Int) {
+    fun stopSlot(slotIndex: Int, thermalPaused: Boolean = false) {
         mainHandler.post {
             val webView = webViews.remove(slotIndex)
             if (webView != null) {
@@ -143,12 +160,14 @@ class WebViewSessionPool(
                 it.copy(
                     status = SlotStatus.IDLE,
                     loadProgress = 0,
-                    measuredFps = 0,
+                    measuredFpsX10 = 0,
                     startedAtMs = null,
                     lastHeartbeatMs = null,
                     errorMessage = null,
                     canGoBack = false,
-                    isSkippingDraw = false
+                    isSkippingDraw = false,
+                    isMicroViewport = false,
+                    isThermalPaused = thermalPaused
                 )
             }
         }
@@ -167,16 +186,6 @@ class WebViewSessionPool(
                 }
                 webView.reload()
             }
-        }
-    }
-
-    fun loadUrlInSlot(slotIndex: Int, url: String) {
-        mainHandler.post {
-            val webView = webViews[slotIndex] ?: return@post
-            updateSlotState(slotIndex) {
-                it.copy(status = SlotStatus.LOADING, currentUrl = url, loadProgress = 10, errorMessage = null)
-            }
-            webView.loadUrl(url)
         }
     }
 
@@ -212,6 +221,7 @@ class WebViewSessionPool(
     ) {
         mainHandler.post {
             currentPerformance = performance
+            updateVisibilityAndSizing()
             allSlotConfigs.forEach { cfg ->
                 lastSlotConfigs[cfg.slotIndex] = cfg
                 if (webViews.containsKey(cfg.slotIndex)) {
@@ -224,7 +234,7 @@ class WebViewSessionPool(
     fun setViewedSlot(slotIndex: Int?, allSlotConfigs: List<SlotConfig>) {
         mainHandler.post {
             viewedSlotIndex = slotIndex
-            updateVisibilityHierarchy()
+            updateVisibilityAndSizing()
             allSlotConfigs.forEach { cfg ->
                 if (webViews.containsKey(cfg.slotIndex)) {
                     applySlotPerformance(cfg.slotIndex, cfg, currentPerformance)
@@ -303,6 +313,9 @@ class WebViewSessionPool(
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             allowFileAccess = false
             allowContentAccess = false
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.OFF_SCREEN_PRERASTER)) {
+                runCatching { WebSettingsCompat.setOffscreenPreRaster(this, false) }
+            }
         }
         applyUserAgent(webView, slotConfig.desktopUserAgent)
 
@@ -310,17 +323,22 @@ class WebViewSessionPool(
             webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
 
-        val effectiveFps = computeTargetFps(slotConfig.slotIndex, performance)
+        val isBackground = viewedSlotIndex != slotConfig.slotIndex
+        val effectiveTickMs = computeTargetTickIntervalMs(slotConfig.slotIndex, performance)
         val effectiveSkipDraw = computeSkipDraw(slotConfig.slotIndex, performance)
         val effectiveMuted = performance.muteAllAudio || slotConfig.muted
+        val effectiveMicro = isBackground && performance.microViewportBackground
 
         applyNativeAudioMute(webView, effectiveMuted)
 
         val initScript = BrowserGovernorScript.buildDocumentStartScript(
             slotIndex = slotConfig.slotIndex,
-            targetFps = effectiveFps,
+            tickIntervalMs = effectiveTickMs,
             resolutionScale = performance.resolutionScale,
             skipDraw = effectiveSkipDraw,
+            isBackground = isBackground,
+            microViewport = effectiveMicro,
+            coalesceTimers = performance.coalesceBackgroundTimers,
             muted = effectiveMuted,
             spoofVisibility = performance.spoofVisibility
         )
@@ -358,6 +376,26 @@ class WebViewSessionPool(
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                if (currentPerformance.blockAudioDownloads && request != null) {
+                    val path = request.url?.path?.lowercase() ?: ""
+                    if (BLOCKED_AUDIO_EXTENSIONS.any { ext -> path.endsWith(ext) }) {
+                        return WebResourceResponse(
+                            "audio/mpeg",
+                            "UTF-8",
+                            204,
+                            "No Content",
+                            emptyMap(),
+                            ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 updateSlotState(slotConfig.slotIndex) {
                     it.copy(
@@ -408,7 +446,6 @@ class WebViewSessionPool(
                 view: WebView?,
                 detail: RenderProcessGoneDetail?
             ): Boolean {
-                // Gracefully recover without crashing the host app if OS reclaims a renderer.
                 val idx = slotConfig.slotIndex
                 val recoveredCfg = lastSlotConfigs[idx] ?: slotConfig
                 stopSlot(idx)
@@ -424,16 +461,22 @@ class WebViewSessionPool(
 
     private fun injectGovernor(webView: WebView, slotIndex: Int) {
         val cfg = lastSlotConfigs[slotIndex] ?: return
-        val effectiveFps = computeTargetFps(slotIndex, currentPerformance)
-        val effectiveSkipDraw = computeSkipDraw(slotIndex, currentPerformance)
-        val effectiveMuted = currentPerformance.muteAllAudio || cfg.muted
+        val perf = currentPerformance
+        val isBackground = viewedSlotIndex != slotIndex
+        val effectiveTickMs = computeTargetTickIntervalMs(slotIndex, perf)
+        val effectiveSkipDraw = computeSkipDraw(slotIndex, perf)
+        val effectiveMuted = perf.muteAllAudio || cfg.muted
+        val effectiveMicro = isBackground && perf.microViewportBackground
         val script = BrowserGovernorScript.buildDocumentStartScript(
             slotIndex = slotIndex,
-            targetFps = effectiveFps,
-            resolutionScale = currentPerformance.resolutionScale,
+            tickIntervalMs = effectiveTickMs,
+            resolutionScale = perf.resolutionScale,
             skipDraw = effectiveSkipDraw,
+            isBackground = isBackground,
+            microViewport = effectiveMicro,
+            coalesceTimers = perf.coalesceBackgroundTimers,
             muted = effectiveMuted,
-            spoofVisibility = currentPerformance.spoofVisibility
+            spoofVisibility = perf.spoofVisibility
         )
         webView.evaluateJavascript(script, null)
     }
@@ -444,10 +487,12 @@ class WebViewSessionPool(
         performance: PerformanceConfig
     ) {
         val webView = webViews[slotIndex] ?: return
-        val effectiveFps = computeTargetFps(slotIndex, performance)
+        val isBackground = viewedSlotIndex != slotIndex
+        val effectiveTickMs = computeTargetTickIntervalMs(slotIndex, performance)
         val effectiveSkipDraw = computeSkipDraw(slotIndex, performance)
         val effectiveMuted = performance.muteAllAudio || slotConfig.muted
-        val effectiveScale = if (viewedSlotIndex == slotIndex && performance.boostViewedTab) {
+        val effectiveMicro = isBackground && performance.microViewportBackground
+        val effectiveScale = if (!isBackground && performance.boostViewedTab) {
             performance.resolutionScale.coerceAtLeast(0.75f)
         } else {
             performance.resolutionScale
@@ -455,9 +500,12 @@ class WebViewSessionPool(
 
         applyNativeAudioMute(webView, effectiveMuted)
         val updateJs = BrowserGovernorScript.buildUpdateCall(
-            targetFps = effectiveFps,
+            tickIntervalMs = effectiveTickMs,
             resolutionScale = effectiveScale,
             skipDraw = effectiveSkipDraw,
+            isBackground = isBackground,
+            microViewport = effectiveMicro,
+            coalesceTimers = performance.coalesceBackgroundTimers,
             muted = effectiveMuted,
             spoofVisibility = performance.spoofVisibility
         )
@@ -465,17 +513,18 @@ class WebViewSessionPool(
 
         updateSlotState(slotIndex) {
             it.copy(
-                targetFpsApplied = effectiveFps,
-                isSkippingDraw = effectiveSkipDraw
+                targetTickIntervalMs = effectiveTickMs,
+                isSkippingDraw = effectiveSkipDraw,
+                isMicroViewport = effectiveMicro
             )
         }
     }
 
-    private fun computeTargetFps(slotIndex: Int, performance: PerformanceConfig): Int {
+    private fun computeTargetTickIntervalMs(slotIndex: Int, performance: PerformanceConfig): Long {
         return if (viewedSlotIndex == slotIndex && performance.boostViewedTab) {
-            maxOf(30, performance.backgroundFpsCap)
+            minOf(33L, performance.backgroundTickIntervalMs) // Boost viewed tab to >=30 FPS
         } else {
-            performance.backgroundFpsCap
+            performance.backgroundTickIntervalMs
         }
     }
 
@@ -498,11 +547,20 @@ class WebViewSessionPool(
         }
     }
 
-    private fun updateVisibilityHierarchy() {
+    private fun updateVisibilityAndSizing() {
         backdropView.elevation = 5f
         backdropView.bringToFront()
+        val shrinkHidden = currentPerformance.microViewportBackground
+
         webViews.forEach { (slotIdx, wv) ->
             val isViewed = slotIdx == viewedSlotIndex
+            val targetW = if (!isViewed && shrinkHidden) MICRO_VIEWPORT_PX else FrameLayout.LayoutParams.MATCH_PARENT
+            val targetH = if (!isViewed && shrinkHidden) MICRO_VIEWPORT_PX else FrameLayout.LayoutParams.MATCH_PARENT
+            val currentLp = wv.layoutParams
+            if (currentLp == null || currentLp.width != targetW || currentLp.height != targetH) {
+                wv.layoutParams = FrameLayout.LayoutParams(targetW, targetH)
+            }
+
             wv.visibility = View.VISIBLE
             wv.elevation = if (isViewed) 10f else 0f
             wv.isClickable = isViewed
@@ -551,14 +609,14 @@ class WebViewSessionPool(
 
     private inner class SlotJsBridge(private val slotId: Int) {
         @JavascriptInterface
-        fun onHeartbeat(reportedSlotId: Int, measuredFps: Int, title: String) {
+        fun onHeartbeat(reportedSlotId: Int, measuredFpsX10: Int, title: String) {
             val id = if (reportedSlotId in 1..SLOT_COUNT) reportedSlotId else slotId
             mainHandler.post {
                 updateSlotState(id) { state ->
                     if (state.status == SlotStatus.IDLE) return@updateSlotState state
                     state.copy(
                         status = SlotStatus.ACTIVE,
-                        measuredFps = measuredFps.coerceAtLeast(0),
+                        measuredFpsX10 = measuredFpsX10.coerceAtLeast(0),
                         pageTitle = title.takeIf { it.isNotBlank() } ?: state.pageTitle,
                         lastHeartbeatMs = System.currentTimeMillis()
                     )

@@ -28,10 +28,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -69,6 +69,8 @@ import com.example.data.SessionDeckUiState
 import com.example.data.SlotConfig
 import com.example.data.SlotRuntimeState
 import com.example.data.SlotStatus
+import com.example.data.formatMeasuredFps
+import com.example.data.formatTickRate
 import com.example.ui.theme.AmberTertiary
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanSecondary
@@ -102,7 +104,6 @@ fun DeckScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                // Header & Live Telemetry Card
                 item(span = { GridItemSpan(columns) }) {
                     DeckHeaderPanel(
                         uiState = uiState,
@@ -113,7 +114,6 @@ fun DeckScreen(
                     )
                 }
 
-                // 6 Isolated Character Slot Cards
                 items(
                     items = uiState.slotConfigs,
                     key = { it.slotIndex }
@@ -148,9 +148,10 @@ private fun DeckHeaderPanel(
     onCyclePowerPreset: () -> Unit,
     onEnterStealthMode: () -> Unit
 ) {
+    val targetC = uiState.performance.thermalTargetCelsius
     val tempColor = when {
-        uiState.telemetry.batteryTempCelsius >= 42f -> CoralError
-        uiState.telemetry.batteryTempCelsius >= 38f -> AmberTertiary
+        uiState.telemetry.batteryTempCelsius >= targetC + 2f -> CoralError
+        uiState.telemetry.batteryTempCelsius >= targetC -> AmberTertiary
         else -> MintPrimary
     }
 
@@ -213,11 +214,16 @@ private fun DeckHeaderPanel(
             }
         }
 
-        // Live Telemetry & Isolation Strip
+        // Live Telemetry & Cooling Stage Strip
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(
+                1.dp,
+                if (uiState.thermalStage >= 2) CoralError.copy(alpha = 0.55f)
+                else if (uiState.thermalStage == 1) AmberTertiary.copy(alpha = 0.5f)
+                else MaterialTheme.colorScheme.outlineVariant
+            ),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -228,26 +234,24 @@ private fun DeckHeaderPanel(
                             colors = listOf(
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
                                 Color.Transparent,
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.07f)
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f)
                             )
                         )
                     )
                     .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Battery Temp
                     TelemetryChip(
                         icon = Icons.Rounded.Thermostat,
-                        text = "${"%.1f".format(uiState.telemetry.batteryTempCelsius)}°C",
+                        text = "${"%.1f".format(uiState.telemetry.batteryTempCelsius)}°C ${uiState.telemetry.thermalTrend.arrow}",
                         tint = tempColor
                     )
 
-                    // Battery %
                     TelemetryChip(
                         icon = if (uiState.telemetry.isCharging) {
                             Icons.Rounded.BatteryChargingFull
@@ -258,19 +262,56 @@ private fun DeckHeaderPanel(
                         tint = CyanSecondary
                     )
 
-                    // Multi-profile cookie isolation indicator
                     TelemetryChip(
                         icon = Icons.Rounded.Cookie,
                         text = if (uiState.telemetry.multiProfileSupported) "6 Profiles" else "Shared",
                         tint = if (uiState.telemetry.multiProfileSupported) MintPrimary else AmberTertiary
                     )
 
-                    // Foreground service guard indicator
                     TelemetryChip(
                         icon = Icons.Rounded.Shield,
                         text = if (uiState.isForegroundServiceRunning) "Guard ON" else "Standby",
                         tint = if (uiState.isForegroundServiceRunning) MintPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                // Active Thermal Stage alert banner when Stage 1–3 is protecting the phone
+                if (uiState.thermalStage > 0) {
+                    val stageTint = if (uiState.thermalStage >= 2) CoralError else AmberTertiary
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = stageTint.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AcUnit,
+                                    contentDescription = null,
+                                    tint = stageTint,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Auto-Cooling: ${uiState.thermalStageLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = stageTint,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = formatTickRate(uiState.effectiveTickIntervalMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = stageTint
+                            )
+                        }
+                    }
                 }
 
                 // Quick Controls: Start All / Stop All / Power Preset Switch
@@ -302,10 +343,10 @@ private fun DeckHeaderPanel(
 
                     OutlinedButton(
                         onClick = onStopAll,
-                        enabled = uiState.onlineCount > 0,
+                        enabled = uiState.onlineCount > 0 || uiState.thermalPausedSlots.isNotEmpty(),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .weight(0.85f)
+                            .weight(0.8f)
                             .height(48.dp)
                             .testTag("stop_all_button")
                     ) {
@@ -337,7 +378,7 @@ private fun DeckHeaderPanel(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Bolt,
+                                imageVector = Icons.Rounded.AcUnit,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(16.dp)
@@ -350,7 +391,7 @@ private fun DeckHeaderPanel(
                                     maxLines = 1
                                 )
                                 Text(
-                                    text = "${uiState.performance.backgroundFpsCap} FPS",
+                                    text = formatTickRate(uiState.effectiveTickIntervalMs),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                                     maxLines = 1
@@ -400,11 +441,12 @@ private fun SessionSlotCard(
     onConfigure: () -> Unit
 ) {
     val isRunning = runtime.status == SlotStatus.ACTIVE || runtime.status == SlotStatus.LOADING
-    val accentColor = when (runtime.status) {
-        SlotStatus.ACTIVE -> MintPrimary
-        SlotStatus.LOADING -> AmberTertiary
-        SlotStatus.ERROR -> CoralError
-        SlotStatus.IDLE -> MaterialTheme.colorScheme.outline
+    val accentColor = when {
+        runtime.isThermalPaused -> AmberTertiary
+        runtime.status == SlotStatus.ACTIVE -> MintPrimary
+        runtime.status == SlotStatus.LOADING -> AmberTertiary
+        runtime.status == SlotStatus.ERROR -> CoralError
+        else -> MaterialTheme.colorScheme.outline
     }
 
     val pulseAlpha = if (runtime.status == SlotStatus.ACTIVE) {
@@ -427,8 +469,12 @@ private fun SessionSlotCard(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
-            width = if (isRunning) 1.2.dp else 1.dp,
-            color = if (isRunning) accentColor.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+            width = if (isRunning || runtime.isThermalPaused) 1.2.dp else 1.dp,
+            color = if (isRunning || runtime.isThermalPaused) {
+                accentColor.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -437,13 +483,12 @@ private fun SessionSlotCard(
             .testTag("slot_card_${config.slotIndex}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Subtle top status accent bar
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(3.dp)
                     .background(
-                        if (isRunning) accentColor.copy(alpha = 0.85f) else Color.Transparent
+                        if (isRunning || runtime.isThermalPaused) accentColor.copy(alpha = 0.85f) else Color.Transparent
                     )
             )
 
@@ -453,7 +498,6 @@ private fun SessionSlotCard(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Row 1: Slot # + Status dot + Settings gear
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -504,7 +548,6 @@ private fun SessionSlotCard(
                     }
                 }
 
-                // Row 2: Character Name & Status
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = config.name,
@@ -514,11 +557,17 @@ private fun SessionSlotCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = when (runtime.status) {
-                            SlotStatus.IDLE -> stringResource(R.string.slot_state_idle)
-                            SlotStatus.LOADING -> "${stringResource(R.string.slot_state_loading)} ${runtime.loadProgress}%"
-                            SlotStatus.ACTIVE -> if (runtime.isSkippingDraw) "Online • GPU Sleep" else stringResource(R.string.slot_state_active)
-                            SlotStatus.ERROR -> runtime.errorMessage ?: stringResource(R.string.slot_state_error)
+                        text = when {
+                            runtime.isThermalPaused -> "Thermal Pause (Cooling)"
+                            runtime.status == SlotStatus.IDLE -> stringResource(R.string.slot_state_idle)
+                            runtime.status == SlotStatus.LOADING -> "${stringResource(R.string.slot_state_loading)} ${runtime.loadProgress}%"
+                            runtime.status == SlotStatus.ACTIVE -> when {
+                                runtime.isMicroViewport && runtime.isSkippingDraw -> "64px • GPU Frozen"
+                                runtime.isSkippingDraw -> "Online • GPU Frozen"
+                                runtime.isMicroViewport -> "Online • 64px"
+                                else -> stringResource(R.string.slot_state_active)
+                            }
+                            else -> runtime.errorMessage ?: stringResource(R.string.slot_state_error)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = accentColor,
@@ -527,7 +576,6 @@ private fun SessionSlotCard(
                     )
                 }
 
-                // Loading progress or Live Telemetry strip
                 if (runtime.status == SlotStatus.LOADING) {
                     LinearProgressIndicator(
                         progress = { (runtime.loadProgress / 100f).coerceIn(0.05f, 1f) },
@@ -543,7 +591,15 @@ private fun SessionSlotCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isRunning) "${runtime.measuredFps} FPS" else "-- FPS",
+                            text = if (isRunning) {
+                                if (runtime.measuredFpsX10 > 0) {
+                                    formatMeasuredFps(runtime.measuredFpsX10)
+                                } else {
+                                    formatTickRate(runtime.targetTickIntervalMs)
+                                }
+                            } else {
+                                "-- FPS"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -555,7 +611,6 @@ private fun SessionSlotCard(
                     }
                 }
 
-                // Bottom Action Controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -632,7 +687,7 @@ private fun SessionSlotCard(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = stringResource(R.string.action_start_slot),
+                                text = if (runtime.isThermalPaused) "Resume Now" else stringResource(R.string.action_start_slot),
                                 maxLines = 1
                             )
                         }

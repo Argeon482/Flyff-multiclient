@@ -83,7 +83,7 @@ fun StealthOledOverlay(
             )
 
             Text(
-                text = "${uiState.onlineCount} / $SLOT_COUNT ONLINE  •  ${uiState.performance.backgroundFpsCap} FPS  •  ${"%.1f".format(uiState.telemetry.batteryTempCelsius)}°C  •  ${uiState.telemetry.batteryPercent}%",
+                text = "${uiState.onlineCount} / $SLOT_COUNT ONLINE  •  ${com.example.data.formatTickRate(uiState.effectiveTickIntervalMs)}  •  ${"%.1f".format(uiState.telemetry.batteryTempCelsius)}°C ${uiState.telemetry.thermalTrend.arrow}  •  ${uiState.telemetry.batteryPercent}%",
                 style = MaterialTheme.typography.labelMedium,
                 color = Color(0xFF475768)
             )

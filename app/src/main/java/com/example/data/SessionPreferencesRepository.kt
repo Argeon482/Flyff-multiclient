@@ -6,7 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
-import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -19,14 +19,19 @@ private val Context.sessionDeckDataStore: DataStore<Preferences> by preferencesD
 class SessionPreferencesRepository(private val context: Context) {
 
     private object Keys {
-        val PRESET = stringPreferencesKey("power_preset")
-        val BG_FPS_CAP = intPreferencesKey("bg_fps_cap")
+        val PRESET = stringPreferencesKey("power_preset_v2")
+        val BG_TICK_MS = longPreferencesKey("bg_tick_interval_ms")
         val RES_SCALE = floatPreferencesKey("res_scale")
         val SKIP_BG_DRAW = booleanPreferencesKey("skip_bg_draw")
+        val MICRO_VIEWPORT = booleanPreferencesKey("micro_viewport_bg")
+        val COALESCE_TIMERS = booleanPreferencesKey("coalesce_bg_timers")
+        val BLOCK_AUDIO = booleanPreferencesKey("block_audio_downloads")
         val BOOST_VIEWED = booleanPreferencesKey("boost_viewed")
         val MUTE_ALL = booleanPreferencesKey("mute_all")
         val SPOOF_VISIBILITY = booleanPreferencesKey("spoof_visibility")
         val THERMAL_GUARD = booleanPreferencesKey("thermal_guard")
+        val THERMAL_TARGET_C = floatPreferencesKey("thermal_target_c")
+        val THERMAL_AUTO_SHED = booleanPreferencesKey("thermal_auto_shed")
         val KEEP_AWAKE = booleanPreferencesKey("keep_awake")
         val FG_GUARD = booleanPreferencesKey("fg_guard")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
@@ -42,13 +47,18 @@ class SessionPreferencesRepository(private val context: Context) {
             val preset = PowerPreset.fromName(prefs[Keys.PRESET])
             PerformanceConfig(
                 preset = preset,
-                backgroundFpsCap = prefs[Keys.BG_FPS_CAP] ?: preset.fpsCap,
+                backgroundTickIntervalMs = prefs[Keys.BG_TICK_MS] ?: preset.tickIntervalMs,
                 resolutionScale = prefs[Keys.RES_SCALE] ?: preset.resolutionScale,
                 skipBackgroundWebGlDraw = prefs[Keys.SKIP_BG_DRAW] ?: preset.skipBackgroundDraw,
-                boostViewedTab = prefs[Keys.BOOST_VIEWED] ?: true,
+                microViewportBackground = prefs[Keys.MICRO_VIEWPORT] ?: preset.microViewportBackground,
+                coalesceBackgroundTimers = prefs[Keys.COALESCE_TIMERS] ?: preset.coalesceTimers,
+                blockAudioDownloads = prefs[Keys.BLOCK_AUDIO] ?: true,
+                boostViewedTab = prefs[Keys.BOOST_VIEWED] ?: preset.boostViewedTabDefault,
                 muteAllAudio = prefs[Keys.MUTE_ALL] ?: true,
                 spoofVisibility = prefs[Keys.SPOOF_VISIBILITY] ?: true,
                 autoThermalGuard = prefs[Keys.THERMAL_GUARD] ?: true,
+                thermalTargetCelsius = prefs[Keys.THERMAL_TARGET_C] ?: 38.0f,
+                thermalAutoShedSlots = prefs[Keys.THERMAL_AUTO_SHED] ?: false,
                 keepScreenAwake = prefs[Keys.KEEP_AWAKE] ?: true,
                 foregroundGuardEnabled = prefs[Keys.FG_GUARD] ?: true,
                 useDarkTheme = prefs[Keys.DARK_THEME] ?: true
@@ -71,13 +81,18 @@ class SessionPreferencesRepository(private val context: Context) {
     suspend fun savePerformanceConfig(config: PerformanceConfig) {
         context.sessionDeckDataStore.edit { prefs ->
             prefs[Keys.PRESET] = config.preset.name
-            prefs[Keys.BG_FPS_CAP] = config.backgroundFpsCap
+            prefs[Keys.BG_TICK_MS] = config.backgroundTickIntervalMs
             prefs[Keys.RES_SCALE] = config.resolutionScale
             prefs[Keys.SKIP_BG_DRAW] = config.skipBackgroundWebGlDraw
+            prefs[Keys.MICRO_VIEWPORT] = config.microViewportBackground
+            prefs[Keys.COALESCE_TIMERS] = config.coalesceBackgroundTimers
+            prefs[Keys.BLOCK_AUDIO] = config.blockAudioDownloads
             prefs[Keys.BOOST_VIEWED] = config.boostViewedTab
             prefs[Keys.MUTE_ALL] = config.muteAllAudio
             prefs[Keys.SPOOF_VISIBILITY] = config.spoofVisibility
             prefs[Keys.THERMAL_GUARD] = config.autoThermalGuard
+            prefs[Keys.THERMAL_TARGET_C] = config.thermalTargetCelsius
+            prefs[Keys.THERMAL_AUTO_SHED] = config.thermalAutoShedSlots
             prefs[Keys.KEEP_AWAKE] = config.keepScreenAwake
             prefs[Keys.FG_GUARD] = config.foregroundGuardEnabled
             prefs[Keys.DARK_THEME] = config.useDarkTheme

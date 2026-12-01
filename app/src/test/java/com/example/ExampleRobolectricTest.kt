@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.DEFAULT_GAME_URL
 import com.example.data.SessionPreferencesRepository
+import com.example.data.formatTickRate
 import com.example.engine.BrowserGovernorScript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,18 +32,24 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `governor script contains fps cap and visibility spoof`() {
+  fun `governor script contains deep cooling hooks and sub-1-fps tick interval`() {
     val script = BrowserGovernorScript.buildDocumentStartScript(
       slotIndex = 3,
-      targetFps = 1,
+      tickIntervalMs = 5_000L,
       resolutionScale = 0.35f,
       skipDraw = true,
+      isBackground = true,
+      microViewport = true,
+      coalesceTimers = true,
       muted = true,
       spoofVisibility = true
     )
     assertTrue(script.contains("slotId: 3"))
-    assertTrue(script.contains("targetFps: 1"))
-    assertTrue(script.contains("visibilityState"))
-    assertTrue(script.contains("drawElements"))
+    assertTrue(script.contains("tickIntervalMs: 5000"))
+    assertTrue(script.contains("powerPreference = 'low-power'"))
+    assertTrue(script.contains("blitFramebuffer"))
+    assertTrue(script.contains("__sd_css_freeze"))
+    assertEquals("0.2 FPS", formatTickRate(5_000L))
+    assertEquals("0.1 FPS", formatTickRate(10_000L))
   }
 }

@@ -10,14 +10,18 @@ import android.os.PowerManager
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.data.DeviceTelemetry
+import com.example.data.ThermalTrend
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.ArrayDeque
 
 class DeviceTelemetryMonitor(private val context: Context) {
 
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    private val tempHistory = ArrayDeque<Pair<Long, Float>>()
+
     private val _telemetry = MutableStateFlow(readInitialTelemetry())
     val telemetry: StateFlow<DeviceTelemetry> = _telemetry.asStateFlow()
 
@@ -73,6 +77,7 @@ class DeviceTelemetryMonitor(private val context: Context) {
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
         val (thermalLabel, severity) = readThermalStatus()
+        val trend = recordAndComputeTrend(tempC)
 
         _telemetry.update {
             it.copy(
@@ -80,8 +85,25 @@ class DeviceTelemetryMonitor(private val context: Context) {
                 batteryTempCelsius = tempC,
                 isCharging = charging,
                 thermalLabel = thermalLabel,
-                thermalSeverity = severity
+                thermalSeverity = severity,
+                thermalTrend = trend
             )
+        }
+    }
+
+    private fun recordAndComputeTrend(currentTemp: Float): ThermalTrend {
+        val now = System.currentTimeMillis()
+        tempHistory.addLast(now to currentTemp)
+        // Keep last 90 seconds of temperature samples
+        while (tempHistory.size > 2 && (now - tempHistory.first.first) > 90_000L) {
+            tempHistory.removeFirst()
+        }
+        val baseline = tempHistory.firstOrNull()?.second ?: currentTemp
+        val delta = currentTemp - baseline
+        return when {
+            delta <= -0.3f -> ThermalTrend.COOLING
+            delta >= 0.3f -> ThermalTrend.HEATING
+            else -> ThermalTrend.STEADY
         }
     }
 

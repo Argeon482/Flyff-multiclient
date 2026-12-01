@@ -175,7 +175,7 @@ fun ViewerOverlayChrome(
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Text(
-                                text = if (isRunning) "${slotRuntime.targetFpsApplied} FPS" else "IDLE",
+                                text = if (isRunning) com.example.data.formatTickRate(slotRuntime.targetTickIntervalMs) else "IDLE",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
